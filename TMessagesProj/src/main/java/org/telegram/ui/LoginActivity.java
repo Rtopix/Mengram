@@ -557,9 +557,11 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
         getNotificationCenter().addWeakObserver(this, NotificationCenter.didUpdateConnectionState);
         getNotificationCenter().addWeakObserver(this, NotificationCenter.newSuggestionsAvailable);
 
-        if (MengramProxyService.isWssEnabled()) {
-            MengramProxyService.startIfNeeded(ApplicationLoader.applicationContext);
+        // На экране входа обход обязателен: без него не доходят коды авторизации.
+        if (!MengramProxyService.isWssEnabled()) {
+            MengramProxyService.setWssEnabled(true);
         }
+        MengramProxyService.startIfNeeded(ApplicationLoader.applicationContext);
 
         return super.onFragmentCreate();
     }

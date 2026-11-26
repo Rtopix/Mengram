@@ -37,8 +37,8 @@ public class MengramProxyService extends Service {
 
     private static final long WATCHDOG_INTERVAL = 30_000L;
     private static final int WATCHDOG_TIMEOUT_DEFAULT = 45;
-    private static final int WATCHDOG_MAX_RESTARTS = 5;
     private static final long ENGINE_RETRY_DELAY = 5_000L;
+    private static final long ENGINE_RETRY_DELAY_MAX = 60_000L;
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
@@ -111,30 +111,11 @@ public class MengramProxyService extends Service {
         engineRunning = false;
         failedStarts++;
         Log.e(TAG, "Движок не запустился: " + reason + " (попытка " + failedStarts + ")");
-        if (failedStarts >= WATCHDOG_MAX_RESTARTS) {
-            fallbackToMtProto();
-            return;
-        }
+        // WSS остаётся единственным каналом: никаких автоматических переключений, просто повторяем
+        // запуск с нарастающей паузой, пока движок не поднимется.
+        long delay = Math.min(ENGINE_RETRY_DELAY * Math.max(1, failedStarts), ENGINE_RETRY_DELAY_MAX);
         updateNotification("Повторный запуск...");
-        watchdogHandler.postDelayed(this::startEngine, ENGINE_RETRY_DELAY);
-    }
-
-    /**
-     * WSS не поднимается (например, сеть режет все WebSocket-маршруты) — не оставляем пользователя
-     * без связи, а включаем штатный автоподбор MTProto-прокси.
-     */
-    private void fallbackToMtProto() {
-        Log.e(TAG, "WSS недоступен, переключаемся на автоподбор MTProto");
-        stopWatchdog();
-        engineRunning = false;
-        // Снимаем флаг до включения MTProto-движка, иначе он посчитает, что WSS ещё работает.
-        isServiceRunning = false;
-        updateNotification("WSS недоступен — включён автоподбор MTProto");
-        if (!MengramProxyEngine.isMTProtoEnabled()) {
-            MengramProxyEngine.toggleMTProto(true);
-        }
-        stopSelf();
-        AndroidUtilities.runOnUIThread(this::reconnectAccounts);
+        watchdogHandler.postDelayed(this::startEngine, delay);
     }
 
     private void restartEngine() {
@@ -254,11 +235,7 @@ public class MengramProxyService extends Service {
                 watchdogRestartCount++;
                 Log.d(TAG, "Watchdog: соединение зависло " + (elapsed / 1000) + "s, перезапуск #" + watchdogRestartCount);
                 lastConnectedTime = System.currentTimeMillis();
-                if (watchdogRestartCount > WATCHDOG_MAX_RESTARTS) {
-                    fallbackToMtProto();
-                } else {
-                    restartEngine();
-                }
+                restartEngine();
             }
         }
     }
