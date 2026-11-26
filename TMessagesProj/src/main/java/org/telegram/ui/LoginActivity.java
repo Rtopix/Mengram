@@ -557,13 +557,8 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
         getNotificationCenter().addWeakObserver(this, NotificationCenter.didUpdateConnectionState);
         getNotificationCenter().addWeakObserver(this, NotificationCenter.newSuggestionsAvailable);
 
-        if (!MengramProxyService.isServiceRunning) {
-            Intent intent = new Intent(ApplicationLoader.applicationContext, MengramProxyService.class);
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                ApplicationLoader.applicationContext.startForegroundService(intent);
-            } else {
-                ApplicationLoader.applicationContext.startService(intent);
-            }
+        if (MengramProxyService.isWssEnabled()) {
+            MengramProxyService.startIfNeeded(ApplicationLoader.applicationContext);
         }
 
         return super.onFragmentCreate();

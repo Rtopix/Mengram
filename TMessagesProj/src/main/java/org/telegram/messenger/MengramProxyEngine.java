@@ -1,10 +1,12 @@
 package org.telegram.messenger;
 
+import android.content.SharedPreferences;
 import android.os.Handler;
 import android.os.Looper;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.telegram.tgnet.ConnectionsManager;
+import org.telegram.utils.proxy.ProxySettings;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
@@ -21,7 +23,9 @@ public class MengramProxyEngine implements NotificationCenter.NotificationCenter
     private static volatile MengramProxyEngine instance;
     private static final String PREF_NAME = "mengram_settings";
     private static final long TURBO_INTERVAL = 10 * 60 * 1000L;
-    private final ExecutorService executor = Executors.newFixedThreadPool(Runtime.getRuntime().availableProcessors() * 2);
+    private final ExecutorService executor = Executors.newFixedThreadPool(
+            Math.max(2, Math.min(8, Runtime.getRuntime().availableProcessors())));
+    private final Map<String, String> dnsCache = new ConcurrentHashMap<>();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     private List<ProxyInfo> proxyList = new CopyOnWriteArrayList<>();
@@ -79,18 +83,19 @@ public class MengramProxyEngine implements NotificationCenter.NotificationCenter
             int state = ConnectionsManager.getInstance(account).getConnectionState();
             if (state == ConnectionsManager.ConnectionStateConnected || state == ConnectionsManager.ConnectionStateUpdating) {
                 stopRotationTimer();
-            } else if (isMTProtoEnabled() && !isLoading) {
+            } else if (isMTProtoEnabled() && !isLoading && !MengramProxyService.isServiceRunning) {
+                // Пока работает WSS-туннель, не крутим второй прокси-движок: они мешают друг другу.
                 startRotationTimer();
             }
         }
     }
 
     public void refreshProxyList() {
-        if (isLoading) return;
+        if (isLoading || MengramProxyService.isServiceRunning) return;
         isLoading = true;
         proxyList.clear();
         executor.execute(() -> {
-            Set<String> uniqueStrings = new HashSet<>();
+            Set<String> uniqueStrings = ConcurrentHashMap.newKeySet();
             List<ProxyInfo> rawList = new ArrayList<>();
             List<String> sourcesToFetch = new ArrayList<>();
             if (getProxySource() == 0) {
@@ -100,9 +105,15 @@ public class MengramProxyEngine implements NotificationCenter.NotificationCenter
                 if (!custom.isEmpty()) sourcesToFetch.add(custom);
                 else sourcesToFetch.addAll(Arrays.asList(PROXY_SOURCES));
             }
+            // Источники тянем параллельно: на медленной сети последовательный обход трёх GitHub-ссылок
+            // задерживал вход в аккаунт на десятки секунд.
+            List<Future<List<ProxyInfo>>> futures = new ArrayList<>();
             for (String source : sourcesToFetch) {
+                futures.add(executor.submit(() -> fetchProxiesFromUrl(source, uniqueStrings)));
+            }
+            for (Future<List<ProxyInfo>> future : futures) {
                 try {
-                    rawList.addAll(fetchProxiesFromUrl(source, uniqueStrings));
+                    rawList.addAll(future.get(12, TimeUnit.SECONDS));
                 } catch (Exception e) {
                     FileLog.e(e);
                 }
@@ -119,7 +130,8 @@ public class MengramProxyEngine implements NotificationCenter.NotificationCenter
         List<ProxyInfo> found = new ArrayList<>();
         HttpURLConnection conn = (HttpURLConnection) new URL(urlString).openConnection();
         conn.setInstanceFollowRedirects(true);
-        conn.setConnectTimeout(15000);
+        conn.setConnectTimeout(8000);
+        conn.setReadTimeout(8000);
         conn.setRequestProperty("User-Agent", "Mozilla/5.0");
         if (conn.getResponseCode() != 200) return found;
         Pattern ipPattern = Pattern.compile("^\\d+\\.\\d+\\.\\d+\\.\\d+$");
@@ -159,12 +171,14 @@ public class MengramProxyEngine implements NotificationCenter.NotificationCenter
 
     private String resolveDoH(String domain) {
         if (!isDoHEnabled()) return domain;
+        String cached = dnsCache.get(domain);
+        if (cached != null) return cached;
         try {
             URL url = new URL("https://cloudflare-dns.com/dns-query?name=" + domain + "&type=A");
             HttpURLConnection conn = (HttpURLConnection) url.openConnection();
             conn.setRequestProperty("Accept", "application/dns-json");
-            conn.setConnectTimeout(5000);
-            conn.setReadTimeout(5000);
+            conn.setConnectTimeout(3000);
+            conn.setReadTimeout(3000);
             if (conn.getResponseCode() == 200) {
                 try (BufferedReader reader = new BufferedReader(new InputStreamReader(conn.getInputStream()))) {
                     StringBuilder sb = new StringBuilder();
@@ -175,7 +189,11 @@ public class MengramProxyEngine implements NotificationCenter.NotificationCenter
                         JSONArray answer = json.getJSONArray("Answer");
                         for (int i = 0; i < answer.length(); i++) {
                             JSONObject obj = answer.getJSONObject(i);
-                            if (obj.getInt("type") == 1) return obj.getString("data");
+                            if (obj.getInt("type") == 1) {
+                                String ip = obj.getString("data");
+                                dnsCache.put(domain, ip);
+                                return ip;
+                            }
                         }
                     }
                 }
@@ -240,14 +258,24 @@ public class MengramProxyEngine implements NotificationCenter.NotificationCenter
         executor.execute(() -> {
             String resolvedIp = resolveDoH(proxy.server);
             mainHandler.post(() -> {
+                ProxySettings proxySettings = ProxySettings.builder()
+                        .setAddress(resolvedIp)
+                        .setPort(proxy.port)
+                        .setSecret(proxy.secret)
+                        .setType(ProxySettings.Type.MTPROTO)
+                        .build();
                 SharedConfig.loadProxyList();
-                SharedConfig.ProxyInfo tgProxy = new SharedConfig.ProxyInfo(resolvedIp, proxy.port, "", "", proxy.secret);
+                SharedConfig.ProxyInfo tgProxy = new SharedConfig.ProxyInfo(proxySettings);
                 SharedConfig.proxyList.clear();
                 SharedConfig.proxyList.add(0, tgProxy);
                 SharedConfig.currentProxy = tgProxy;
                 SharedConfig.saveProxyList();
+                SharedPreferences.Editor editor = MessagesController.getGlobalMainSettings().edit();
+                editor.putBoolean("proxy_enabled", true);
+                proxySettings.toSharedPreferences(editor);
+                editor.apply();
                 NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.proxySettingsChanged);
-                ConnectionsManager.setProxySettings(true, resolvedIp, proxy.port, "", "", proxy.secret);
+                ConnectionsManager.setProxySettings(true, proxySettings);
                 ConnectionsManager.getInstance(UserConfig.selectedAccount).checkConnection();
                 if (listener != null) mainHandler.post(() -> listener.onProxyFound(proxy));
                 startRotationTimer();

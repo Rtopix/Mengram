@@ -7,219 +7,197 @@ import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.net.ConnectivityManager;
+import android.net.Network;
 import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.util.Log;
-import android.widget.Toast;
 import androidx.core.app.NotificationCompat;
 import org.telegram.tgnet.ConnectionsManager;
+import org.telegram.utils.proxy.ProxySettings;
 
 public class MengramProxyService extends Service {
+    private static final String TAG = "MengramProxy";
     private static final String CHANNEL_ID = "MengramWssChannel";
     private static final int NOTIFICATION_ID = 101;
+    public static final int LOCAL_PORT = 1443;
+
     public static volatile boolean isServiceRunning = false;
+    private static volatile boolean engineRunning = false;
 
     private final Handler watchdogHandler = new Handler(Looper.getMainLooper());
     private Runnable watchdogRunnable;
+    private ConnectivityManager.NetworkCallback networkCallback;
     private volatile long lastConnectedTime;
     private volatile int watchdogRestartCount;
+    private volatile int failedStarts;
     private volatile boolean isRestarting = false;
 
     private static final long WATCHDOG_INTERVAL = 30_000L;
     private static final int WATCHDOG_TIMEOUT_DEFAULT = 45;
     private static final int WATCHDOG_MAX_RESTARTS = 5;
+    private static final long ENGINE_RETRY_DELAY = 5_000L;
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        if (isServiceRunning) return START_STICKY;
+        if (isServiceRunning) {
+            if (!engineRunning) startEngine();
+            return START_STICKY;
+        }
         isServiceRunning = true;
 
-        AndroidUtilities.runOnUIThread(() ->
-                Toast.makeText(getApplicationContext(), "СЕРВИС ЗАПУЩЕН", Toast.LENGTH_SHORT).show()
-        );
-
         createNotificationChannel();
+        startForeground(NOTIFICATION_ID, buildNotification("Запуск движка..."));
 
-        Notification notification = new NotificationCompat.Builder(this, CHANNEL_ID)
-                .setContentTitle("Mengram WSS")
-                .setContentText("Запуск движка...")
-                .setSmallIcon(android.R.drawable.stat_notify_sync)
-                .setPriority(NotificationCompat.PRIORITY_LOW)
-                .build();
+        registerNetworkCallback();
+        startEngine();
 
-        startForeground(NOTIFICATION_ID, notification);
+        return START_STICKY;
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Engine lifecycle
+    // ---------------------------------------------------------------------------------------------
+
+    private void startEngine() {
+        if (engineRunning || isRestarting) return;
+        isRestarting = true;
 
         new Thread(() -> {
             try {
-                Log.d("MengramProxy", "Запуск движка...");
-                
-                SharedPreferences prefs = ApplicationLoader.applicationContext
-                        .getSharedPreferences("mengram_settings", Context.MODE_PRIVATE);
-
+                Log.d(TAG, "Запуск движка...");
+                SharedPreferences prefs = getMengramPrefs();
                 String rawSecret = prefs.getString("wss_secret", "");
                 if (rawSecret == null || rawSecret.isEmpty()) {
                     rawSecret = TgWsProxy.generateSecret();
                     prefs.edit().putString("wss_secret", rawSecret).apply();
                 }
 
-                long result = TgWsProxy.runEngine(1443, rawSecret);
-
+                long result = TgWsProxy.runEngine(LOCAL_PORT, rawSecret);
                 if (result == 0) {
-                    String finalSecret = TgWsProxy.getSecret();
-                    Log.d("MengramProxy", "Движок готов. Secret: " + finalSecret);
+                    engineRunning = true;
+                    failedStarts = 0;
+                    String engineSecret = TgWsProxy.getSecret();
+                    final String finalSecret = engineSecret == null || engineSecret.isEmpty()
+                            ? rawSecret : engineSecret;
+                    Log.d(TAG, "Движок готов. Secret: " + finalSecret);
 
                     AndroidUtilities.runOnUIThread(() -> {
-                        Log.d("MengramProxy", "UI поток: начало применения прокси");
                         try {
                             applyProxySettings(finalSecret);
                             startWatchdog();
-
-                            AndroidUtilities.runOnUIThread(() -> {
-                                try {
-                                    for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
-                                        if (UserConfig.getInstance(a).isClientActivated()) {
-                                            ConnectionsManager.getInstance(a).checkConnection();
-                                        }
-                                    }
-                                    NotificationCenter.getGlobalInstance()
-                                            .postNotificationName(NotificationCenter.didUpdateConnectionState);
-                                } catch (Exception e) {
-                                    Log.e("MengramProxy", "reconnect error", e);
-                                }
-                            }, 1500);
-
-                            new Thread(() -> {
-                                try {
-                                    Thread.sleep(3000);
-                                    Log.d("MengramProxy", "PORT CHECK 3s: " + isPortOpen("127.0.0.1", 1443, 1500));
-                                    Log.d("MengramProxy", "STATS 3s: " + tgwsproxy.Tgwsproxy.getStats());
-
-                                    Thread.sleep(5000);
-                                    Log.d("MengramProxy", "PORT CHECK 8s: " + isPortOpen("127.0.0.1", 1443, 1500));
-                                    Log.d("MengramProxy", "STATS 8s: " + tgwsproxy.Tgwsproxy.getStats());
-
-                                    Thread.sleep(7000);
-                                    Log.d("MengramProxy", "STATS 15s: " + tgwsproxy.Tgwsproxy.getStats());
-                                } catch (Throwable e) {
-                                    Log.e("MengramProxy", "STATS/PORT ERROR", e);
-                                }
-                            }).start();
-
-                            AndroidUtilities.runOnUIThread(() -> {
-                                try {
-                                    SharedPreferences mPrefs = MessagesController.getGlobalMainSettings();
-                                    Log.d("MengramProxy", "AFTER 3s: proxy_enabled=" + mPrefs.getBoolean("proxy_enabled", false));
-                                    Log.d("MengramProxy", "AFTER 3s: proxy_ip=" + mPrefs.getString("proxy_ip", "null"));
-                                    Log.d("MengramProxy", "AFTER 3s: proxy_port=" + mPrefs.getInt("proxy_port", 0));
-                                    Log.d("MengramProxy", "AFTER 3s: proxy_secret=" + mPrefs.getString("proxy_secret", "null"));
-                                    Log.d("MengramProxy", "AFTER 3s: currentProxy=" + SharedConfig.currentProxy);
-                                    Log.d("MengramProxy", "AFTER 3s: proxyList size=" + SharedConfig.proxyList.size());
-                                } catch (Exception e) {
-                                    Log.e("MengramProxy", "AFTER 3s LOG ERROR", e);
-                                }
-                            }, 3000);
-
-                            AndroidUtilities.runOnUIThread(() -> {
-                                try {
-                                    SharedPreferences mPrefs = MessagesController.getGlobalMainSettings();
-                                    Log.d("MengramProxy", "AFTER 8s: proxy_enabled=" + mPrefs.getBoolean("proxy_enabled", false));
-                                    Log.d("MengramProxy", "AFTER 8s: proxy_ip=" + mPrefs.getString("proxy_ip", "null"));
-                                    Log.d("MengramProxy", "AFTER 8s: proxy_port=" + mPrefs.getInt("proxy_port", 0));
-                                    Log.d("MengramProxy", "AFTER 8s: proxy_secret=" + mPrefs.getString("proxy_secret", "null"));
-                                    Log.d("MengramProxy", "AFTER 8s: currentProxy=" + SharedConfig.currentProxy);
-                                    Log.d("MengramProxy", "AFTER 8s: proxyList size=" + SharedConfig.proxyList.size());
-                                } catch (Exception e) {
-                                    Log.e("MengramProxy", "AFTER 8s LOG ERROR", e);
-                                }
-                            }, 8000);
-
-                            Toast.makeText(getApplicationContext(), "WSS ПОДКЛЮЧЕН", Toast.LENGTH_SHORT).show();
+                            updateNotification("WSS прокси работает");
+                            reconnectAccounts();
                         } catch (Exception e) {
-                            Log.e("MengramProxy", "ОШИБКА в UI потоке: " + e.getMessage(), e);
+                            Log.e(TAG, "Ошибка применения прокси", e);
+                            onEngineFailed("ошибка применения прокси");
                         }
                     });
-
-                    updateNotification("WSS Прокси работает");
                 } else {
-                    Log.e("MengramProxy", "Ошибка движка, код: " + result);
-                    isServiceRunning = false;
-                    stopSelf();
+                    onEngineFailed("код " + result);
                 }
-            } catch (Exception e) {
-                Log.e("MengramProxy", "Критическая ошибка", e);
-                isServiceRunning = false;
-                stopSelf();
+            } catch (Throwable e) {
+                Log.e(TAG, "Критическая ошибка запуска движка", e);
+                onEngineFailed(e.getMessage());
+            } finally {
+                isRestarting = false;
             }
-        }).start();
-
-        return START_STICKY;
+        }, "MengramWssEngine").start();
     }
 
-    private boolean isPortOpen(String host, int port, int timeoutMs) {
-        try {
-            java.net.Socket socket = new java.net.Socket();
-            socket.connect(new java.net.InetSocketAddress(host, port), timeoutMs);
-            socket.close();
-            return true;
-        } catch (Exception e) {
-            return false;
+    private void onEngineFailed(String reason) {
+        engineRunning = false;
+        failedStarts++;
+        Log.e(TAG, "Движок не запустился: " + reason + " (попытка " + failedStarts + ")");
+        if (failedStarts >= WATCHDOG_MAX_RESTARTS) {
+            fallbackToMtProto();
+            return;
         }
+        updateNotification("Повторный запуск...");
+        watchdogHandler.postDelayed(this::startEngine, ENGINE_RETRY_DELAY);
     }
 
-    private void updateNotification(String text) {
-        Notification notification = new NotificationCompat.Builder(this, CHANNEL_ID)
-                .setContentTitle("Mengram WSS")
-                .setContentText(text)
-                .setSmallIcon(android.R.drawable.stat_notify_sync)
-                .build();
-        NotificationManager manager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-        if (manager != null) manager.notify(NOTIFICATION_ID, notification);
+    /**
+     * WSS не поднимается (например, сеть режет все WebSocket-маршруты) — не оставляем пользователя
+     * без связи, а включаем штатный автоподбор MTProto-прокси.
+     */
+    private void fallbackToMtProto() {
+        Log.e(TAG, "WSS недоступен, переключаемся на автоподбор MTProto");
+        stopWatchdog();
+        engineRunning = false;
+        // Снимаем флаг до включения MTProto-движка, иначе он посчитает, что WSS ещё работает.
+        isServiceRunning = false;
+        updateNotification("WSS недоступен — включён автоподбор MTProto");
+        if (!MengramProxyEngine.isMTProtoEnabled()) {
+            MengramProxyEngine.toggleMTProto(true);
+        }
+        stopSelf();
+        AndroidUtilities.runOnUIThread(this::reconnectAccounts);
     }
+
+    private void restartEngine() {
+        if (isRestarting) return;
+        isRestarting = true;
+        updateNotification("Перезапуск WSS прокси...");
+        new Thread(() -> {
+            try {
+                engineRunning = false;
+                TgWsProxy.stop();
+                Thread.sleep(2000);
+            } catch (Exception e) {
+                Log.e(TAG, "Ошибка перезапуска", e);
+            } finally {
+                isRestarting = false;
+                startEngine();
+            }
+        }, "MengramWssRestart").start();
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Proxy settings
+    // ---------------------------------------------------------------------------------------------
 
     private void applyProxySettings(String finalSecret) {
         SharedConfig.loadProxyList();
-        Log.d("MengramProxy", "loadProxyList — ок");
 
-        SharedConfig.ProxyInfo proxy = new SharedConfig.ProxyInfo(
-                "127.0.0.1", 1443, "", "", finalSecret
-        );
+        ProxySettings proxySettings = ProxySettings.builder()
+                .setAddress("127.0.0.1")
+                .setPort(LOCAL_PORT)
+                .setSecret(finalSecret)
+                .setType(ProxySettings.Type.MTPROTO)
+                .build();
+        SharedConfig.ProxyInfo proxy = new SharedConfig.ProxyInfo(proxySettings);
 
         SharedConfig.proxyList.clear();
         SharedConfig.proxyList.add(0, proxy);
         SharedConfig.currentProxy = proxy;
         SharedConfig.saveProxyList();
-        Log.d("MengramProxy", "saveProxyList — ок");
 
-        SharedPreferences mainPrefs = MessagesController.getGlobalMainSettings();
-        mainPrefs.edit()
-                .putBoolean("proxy_enabled", true)
-                .putBoolean("proxy_enabled_calls", true)
-                .putString("proxy_ip", "127.0.0.1")
-                .putInt("proxy_port", 1443)
-                .putString("proxy_user", "")
-                .putString("proxy_pass", "")
-                .putString("proxy_secret", finalSecret)
-                .commit();
-        Log.d("MengramProxy", "proxy_enabled = true — ок");
+        SharedPreferences.Editor editor = MessagesController.getGlobalMainSettings().edit();
+        editor.putBoolean("proxy_enabled", true);
+        proxySettings.toSharedPreferences(editor);
+        editor.commit();
 
         NotificationCenter.getGlobalInstance()
                 .postNotificationName(NotificationCenter.proxySettingsChanged);
-        Log.d("MengramProxy", "proxySettingsChanged — отправлен");
+        ConnectionsManager.setProxySettings(true, proxySettings);
+    }
 
-        ConnectionsManager.setProxySettings(
-                true, "127.0.0.1", 1443, "", "", finalSecret
-        );
-        Log.d("MengramProxy", "setProxySettings — ок");
-
+    private void reconnectAccounts() {
         for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
             if (UserConfig.getInstance(a).isClientActivated()) {
                 ConnectionsManager.getInstance(a).checkConnection();
-                Log.d("MengramProxy", "checkConnection для аккаунта " + a);
             }
         }
+        NotificationCenter.getGlobalInstance()
+                .postNotificationName(NotificationCenter.didUpdateConnectionState);
     }
+
+    // ---------------------------------------------------------------------------------------------
+    // Watchdog
+    // ---------------------------------------------------------------------------------------------
 
     private void startWatchdog() {
         if (!isAutoRestartEnabled()) return;
@@ -236,29 +214,53 @@ public class MengramProxyService extends Service {
                     return;
                 }
 
-                int state = ConnectionsManager.getInstance(UserConfig.selectedAccount).getConnectionState();
+                final int account = UserConfig.selectedAccount;
+                final int state = ConnectionsManager.getInstance(account).getConnectionState();
+                final boolean connected = state == ConnectionsManager.ConnectionStateConnected
+                        || state == ConnectionsManager.ConnectionStateUpdating;
 
-                if (state == ConnectionsManager.ConnectionStateConnected || state == ConnectionsManager.ConnectionStateUpdating) {
-                    lastConnectedTime = System.currentTimeMillis();
-                    watchdogRestartCount = 0;
-                } else if (state == ConnectionsManager.ConnectionStateWaitingForNetwork) {
-                    lastConnectedTime = System.currentTimeMillis();
-                } else {
-                    long elapsed = System.currentTimeMillis() - lastConnectedTime;
-                    if (elapsed > getWatchdogTimeout() * 1000L) {
-                        watchdogRestartCount++;
-                        Log.d("MengramProxy", "Watchdog: соединение зависло " + (elapsed / 1000) + "s, перезапуск #" + watchdogRestartCount);
-                        lastConnectedTime = System.currentTimeMillis();
-                        restartEngine();
-                    }
-                }
+                // Проверка порта блокирующая, поэтому выносим её в отдельный поток.
+                new Thread(() -> {
+                    boolean portAlive = isPortOpen("127.0.0.1", LOCAL_PORT, 1500);
+                    AndroidUtilities.runOnUIThread(() -> handleWatchdogResult(portAlive, state, connected));
+                }, "MengramWssWatchdog").start();
 
                 watchdogHandler.postDelayed(this, WATCHDOG_INTERVAL);
             }
         };
 
         watchdogHandler.postDelayed(watchdogRunnable, WATCHDOG_INTERVAL);
-        Log.d("MengramProxy", "Watchdog запущен");
+        Log.d(TAG, "Watchdog запущен");
+    }
+
+    private void handleWatchdogResult(boolean portAlive, int state, boolean connected) {
+        if (!isServiceRunning || !isAutoRestartEnabled() || isRestarting) return;
+
+        if (!portAlive) {
+            Log.e(TAG, "Watchdog: локальный порт " + LOCAL_PORT + " закрыт, перезапуск");
+            engineRunning = false;
+            restartEngine();
+            return;
+        }
+
+        if (connected) {
+            lastConnectedTime = System.currentTimeMillis();
+            watchdogRestartCount = 0;
+        } else if (state == ConnectionsManager.ConnectionStateWaitingForNetwork) {
+            lastConnectedTime = System.currentTimeMillis();
+        } else {
+            long elapsed = System.currentTimeMillis() - lastConnectedTime;
+            if (elapsed > getWatchdogTimeout() * 1000L) {
+                watchdogRestartCount++;
+                Log.d(TAG, "Watchdog: соединение зависло " + (elapsed / 1000) + "s, перезапуск #" + watchdogRestartCount);
+                lastConnectedTime = System.currentTimeMillis();
+                if (watchdogRestartCount > WATCHDOG_MAX_RESTARTS) {
+                    fallbackToMtProto();
+                } else {
+                    restartEngine();
+                }
+            }
+        }
     }
 
     private void stopWatchdog() {
@@ -268,85 +270,123 @@ public class MengramProxyService extends Service {
         }
     }
 
-    private void restartEngine() {
-        if (isRestarting) return;
-        isRestarting = true;
+    // ---------------------------------------------------------------------------------------------
+    // Network changes
+    // ---------------------------------------------------------------------------------------------
 
-        updateNotification("Перезапуск WSS прокси...");
-
-        new Thread(() -> {
-            try {
-                TgWsProxy.stop();
-                Thread.sleep(2000);
-
-                SharedPreferences prefs = ApplicationLoader.applicationContext
-                        .getSharedPreferences("mengram_settings", Context.MODE_PRIVATE);
-
-                String rawSecret = TgWsProxy.generateSecret();
-                prefs.edit().putString("wss_secret", rawSecret).apply();
-
-                long result = TgWsProxy.runEngine(1443, rawSecret);
-
-                if (result == 0) {
-                    String finalSecret = TgWsProxy.getSecret();
-                    Log.d("MengramProxy", "Watchdog: движок перезапущен. Secret: " + finalSecret);
-
-                    AndroidUtilities.runOnUIThread(() -> {
-                        try {
-                            applyProxySettings(finalSecret);
-                            updateNotification("WSS Прокси работает");
-                            lastConnectedTime = System.currentTimeMillis();
-                        } catch (Exception e) {
-                            Log.e("MengramProxy", "Watchdog: ошибка применения прокси", e);
+    private void registerNetworkCallback() {
+        try {
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return;
+            networkCallback = new ConnectivityManager.NetworkCallback() {
+                @Override
+                public void onAvailable(Network network) {
+                    // После смены сети (Wi-Fi -> LTE) старый туннель часто мёртв: проверяем порт.
+                    new Thread(() -> {
+                        boolean alive = isPortOpen("127.0.0.1", LOCAL_PORT, 1500);
+                        if (!alive) {
+                            AndroidUtilities.runOnUIThread(() -> {
+                                if (!engineRunning) startEngine();
+                                else restartEngine();
+                            });
                         }
-                        isRestarting = false;
-                    });
-                } else {
-                    Log.e("MengramProxy", "Watchdog: ошибка перезапуска, код: " + result);
-                    isRestarting = false;
+                    }, "MengramWssNetwork").start();
                 }
-            } catch (Exception e) {
-                Log.e("MengramProxy", "Watchdog: критическая ошибка", e);
-                isRestarting = false;
+            };
+            cm.registerDefaultNetworkCallback(networkCallback);
+        } catch (Exception e) {
+            Log.e(TAG, "Не удалось зарегистрировать сетевой callback", e);
+        }
+    }
+
+    private void unregisterNetworkCallback() {
+        if (networkCallback == null) return;
+        try {
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm != null) cm.unregisterNetworkCallback(networkCallback);
+        } catch (Exception ignored) {
+        }
+        networkCallback = null;
+    }
+
+    private boolean isPortOpen(String host, int port, int timeoutMs) {
+        try {
+            java.net.Socket socket = new java.net.Socket();
+            socket.connect(new java.net.InetSocketAddress(host, port), timeoutMs);
+            socket.close();
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Public helpers
+    // ---------------------------------------------------------------------------------------------
+
+    public static void startIfNeeded(Context context) {
+        if (!isWssEnabled() || isServiceRunning) return;
+        try {
+            Intent intent = new Intent(context, MengramProxyService.class);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent);
+            } else {
+                context.startService(intent);
             }
-        }).start();
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
+    }
+
+    public static void stop(Context context) {
+        try {
+            context.stopService(new Intent(context, MengramProxyService.class));
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
+    }
+
+    public static boolean isWssEnabled() {
+        return getMengramPrefs().getBoolean("wss_proxy_enabled", false);
+    }
+
+    public static void setWssEnabled(boolean enabled) {
+        getMengramPrefs().edit().putBoolean("wss_proxy_enabled", enabled).apply();
     }
 
     public static boolean isAutoRestartEnabled() {
-        return ApplicationLoader.applicationContext
-                .getSharedPreferences("mengram_settings", 0)
-                .getBoolean("wss_auto_restart", false);
+        return getMengramPrefs().getBoolean("wss_auto_restart", true);
     }
 
     public static void setAutoRestartEnabled(boolean enabled) {
-        ApplicationLoader.applicationContext
-                .getSharedPreferences("mengram_settings", 0)
-                .edit().putBoolean("wss_auto_restart", enabled).apply();
+        getMengramPrefs().edit().putBoolean("wss_auto_restart", enabled).apply();
     }
 
     public static int getWatchdogTimeout() {
-        return ApplicationLoader.applicationContext
-                .getSharedPreferences("mengram_settings", 0)
-                .getInt("wss_watchdog_timeout", WATCHDOG_TIMEOUT_DEFAULT);
+        return getMengramPrefs().getInt("wss_watchdog_timeout", WATCHDOG_TIMEOUT_DEFAULT);
     }
 
     public static void setWatchdogTimeout(int seconds) {
-        ApplicationLoader.applicationContext
-                .getSharedPreferences("mengram_settings", 0)
-                .edit().putInt("wss_watchdog_timeout", seconds).apply();
+        getMengramPrefs().edit().putInt("wss_watchdog_timeout", seconds).apply();
     }
 
-    @Override
-    public void onDestroy() {
-        Log.e("MengramProxy", "onDestroy() вызван");
-        stopWatchdog();
-        TgWsProxy.stop();
-        isServiceRunning = false;
-        stopForeground(true);
-        ApplicationLoader.applicationContext
-                .getSharedPreferences("mengram_settings", 0)
-                .edit().putBoolean("wss_proxy_enabled", false).apply();
-        super.onDestroy();
+    private static SharedPreferences getMengramPrefs() {
+        return ApplicationLoader.applicationContext.getSharedPreferences("mengram_settings", Context.MODE_PRIVATE);
+    }
+
+    private Notification buildNotification(String text) {
+        return new NotificationCompat.Builder(this, CHANNEL_ID)
+                .setContentTitle("Mengram WSS")
+                .setContentText(text)
+                .setSmallIcon(android.R.drawable.stat_notify_sync)
+                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .setOngoing(true)
+                .build();
+    }
+
+    private void updateNotification(String text) {
+        NotificationManager manager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+        if (manager != null) manager.notify(NOTIFICATION_ID, buildNotification(text));
     }
 
     private void createNotificationChannel() {
@@ -354,12 +394,25 @@ public class MengramProxyService extends Service {
             NotificationChannel channel = new NotificationChannel(
                     CHANNEL_ID, "Mengram Proxy", NotificationManager.IMPORTANCE_LOW
             );
-            NotificationManager manager =
-                    (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            NotificationManager manager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
             if (manager != null) manager.createNotificationChannel(channel);
         }
     }
 
     @Override
-    public IBinder onBind(Intent intent) { return null; }
+    public void onDestroy() {
+        Log.d(TAG, "onDestroy()");
+        stopWatchdog();
+        unregisterNetworkCallback();
+        TgWsProxy.stop();
+        engineRunning = false;
+        isServiceRunning = false;
+        stopForeground(true);
+        super.onDestroy();
+    }
+
+    @Override
+    public IBinder onBind(Intent intent) {
+        return null;
+    }
 }

@@ -1,9 +1,7 @@
 package org.telegram.ui;
 
 import android.content.Context;
-import android.content.Intent;
 import android.content.SharedPreferences;
-import android.os.Build;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
@@ -11,7 +9,7 @@ import android.widget.LinearLayout;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.FileLog;
-import org.telegram.messenger.MessagesController;
+import org.telegram.messenger.MengramCustomization;
 import org.telegram.messenger.MengramProxyEngine;
 import org.telegram.messenger.MengramProxyService;
 import org.telegram.messenger.NotificationCenter;
@@ -39,7 +37,8 @@ public class MengramSettingsActivity extends BaseFragment {
 
     private int currentTab = 0;
     private final static int TAB_PROXY = 0;
-    private final static int TAB_FILTERS = 1;
+    private final static int TAB_CUSTOM = 1;
+    private final static int TAB_FILTERS = 2;
 
     private int wssProxyRow;
     private int wssProxyInfoRow;
@@ -48,6 +47,11 @@ public class MengramSettingsActivity extends BaseFragment {
     private int wssAutoRestartInfoRow;
     private int autoProxyRow;
     private int autoProxyInfoRow;
+    private int ghostOnlineRow;
+    private int ghostTypingRow;
+    private int hideTypingRow;
+    private int exactNumbersRow;
+    private int customInfoRow;
     private int zalgoFilterRow;
     private int zalgoFilterInfoRow;
     private int rowCount;
@@ -68,6 +72,11 @@ public class MengramSettingsActivity extends BaseFragment {
         wssAutoRestartInfoRow = -1;
         autoProxyRow = -1;
         autoProxyInfoRow = -1;
+        ghostOnlineRow = -1;
+        ghostTypingRow = -1;
+        hideTypingRow = -1;
+        exactNumbersRow = -1;
+        customInfoRow = -1;
         zalgoFilterRow = -1;
         zalgoFilterInfoRow = -1;
 
@@ -79,6 +88,12 @@ public class MengramSettingsActivity extends BaseFragment {
             wssAutoRestartInfoRow = rowCount++;
             autoProxyRow = rowCount++;
             autoProxyInfoRow = rowCount++;
+        } else if (currentTab == TAB_CUSTOM) {
+            ghostOnlineRow = rowCount++;
+            ghostTypingRow = rowCount++;
+            hideTypingRow = rowCount++;
+            exactNumbersRow = rowCount++;
+            customInfoRow = rowCount++;
         } else if (currentTab == TAB_FILTERS) {
             zalgoFilterRow = rowCount++;
             zalgoFilterInfoRow = rowCount++;
@@ -101,7 +116,8 @@ public class MengramSettingsActivity extends BaseFragment {
         fragmentView = container;
 
         tabs = new ScrollSlidingTextTabStrip(context, getResourceProvider());
-        tabs.addTextTab(TAB_PROXY, "Прокси");
+        tabs.addTextTab(TAB_PROXY, "Обход");
+        tabs.addTextTab(TAB_CUSTOM, "Кастомизация");
         tabs.addTextTab(TAB_FILTERS, "Фильтры");
         tabs.setDelegate(new ScrollSlidingTextTabStrip.ScrollSlidingTabStripDelegate() {
             @Override
@@ -124,41 +140,14 @@ public class MengramSettingsActivity extends BaseFragment {
 
         listView.setOnItemClickListener((view, position, x, y) -> {
             if (position == wssProxyRow) {
-                SharedPreferences prefs = ApplicationLoader.applicationContext.getSharedPreferences("mengram_settings", 0);
-                boolean wasEnabled = prefs.getBoolean("wss_proxy_enabled", false);
-                boolean newState = !wasEnabled;
+                boolean newState = !MengramProxyService.isWssEnabled();
+                MengramProxyService.setWssEnabled(newState);
 
-                prefs.edit().putBoolean("wss_proxy_enabled", newState).apply();
-
-                Intent intent = new Intent(getParentActivity(), MengramProxyService.class);
                 if (newState) {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        getParentActivity().startForegroundService(intent);
-                    } else {
-                        getParentActivity().startService(intent);
-                    }
+                    MengramProxyService.startIfNeeded(getParentActivity());
                 } else {
-                    getParentActivity().stopService(intent);
-
-                    try {
-                        SharedPreferences mainPrefs = MessagesController.getGlobalMainSettings();
-                        mainPrefs.edit()
-                                .putBoolean("proxy_enabled", false)
-                                .putBoolean("proxy_enabled_calls", false)
-                                .putString("proxy_ip", "")
-                                .putInt("proxy_port", 0)
-                                .putString("proxy_user", "")
-                                .putString("proxy_pass", "")
-                                .putString("proxy_secret", "")
-                                .commit();
-
-                        NotificationCenter.getGlobalInstance()
-                                .postNotificationName(NotificationCenter.proxySettingsChanged);
-                    } catch (Exception e) {
-                        FileLog.e(e);
-                    }
-
-                    ConnectionsManager.setProxySettings(false, "", 0, "", "", "");
+                    MengramProxyService.stop(getParentActivity());
+                    disableProxyInTelegram();
                 }
 
                 listAdapter.notifyItemChanged(wssProxyRow);
@@ -196,6 +185,18 @@ public class MengramSettingsActivity extends BaseFragment {
                 });
                 builder.setNegativeButton("Отмена", null);
                 showDialog(builder.create());
+            } else if (position == ghostOnlineRow) {
+                MengramCustomization.setGhostOnline(!MengramCustomization.isGhostOnline());
+                listAdapter.notifyItemChanged(ghostOnlineRow);
+            } else if (position == ghostTypingRow) {
+                MengramCustomization.setGhostTyping(!MengramCustomization.isGhostTyping());
+                listAdapter.notifyItemChanged(ghostTypingRow);
+            } else if (position == hideTypingRow) {
+                MengramCustomization.setHideTyping(!MengramCustomization.isHideTyping());
+                listAdapter.notifyItemChanged(hideTypingRow);
+            } else if (position == exactNumbersRow) {
+                MengramCustomization.setExactNumbers(!MengramCustomization.isExactNumbers());
+                listAdapter.notifyItemChanged(exactNumbersRow);
             } else if (position == zalgoFilterRow) {
                 boolean enabled = !ZalgoFilter.isEnabled();
                 ZalgoFilter.setEnabled(enabled);
@@ -209,6 +210,27 @@ public class MengramSettingsActivity extends BaseFragment {
         return fragmentView;
     }
 
+    private void disableProxyInTelegram() {
+        try {
+            SharedPreferences mainPrefs = org.telegram.messenger.MessagesController.getGlobalMainSettings();
+            mainPrefs.edit()
+                    .putBoolean("proxy_enabled", false)
+                    .remove("proxy_ip")
+                    .remove("proxy_port")
+                    .remove("proxy_user")
+                    .remove("proxy_pass")
+                    .remove("proxy_secret")
+                    .remove("proxy_type")
+                    .commit();
+
+            NotificationCenter.getGlobalInstance()
+                    .postNotificationName(NotificationCenter.proxySettingsChanged);
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
+        ConnectionsManager.setProxySettings(false, null);
+    }
+
     private class ListAdapter extends RecyclerListView.SelectionAdapter {
         private Context mContext;
         public ListAdapter(Context context) { mContext = context; }
@@ -218,9 +240,13 @@ public class MengramSettingsActivity extends BaseFragment {
 
         @Override
         public int getItemViewType(int position) {
-            if (position == wssProxyRow || position == wssAutoRestartRow || position == autoProxyRow || position == zalgoFilterRow) return 0;
+            if (position == wssProxyRow || position == wssAutoRestartRow || position == autoProxyRow
+                    || position == ghostOnlineRow || position == ghostTypingRow
+                    || position == hideTypingRow || position == exactNumbersRow
+                    || position == zalgoFilterRow) return 0;
             if (position == wssTimeoutRow) return 1;
-            if (position == wssProxyInfoRow || position == wssAutoRestartInfoRow || position == autoProxyInfoRow || position == zalgoFilterInfoRow) return 2;
+            if (position == wssProxyInfoRow || position == wssAutoRestartInfoRow || position == autoProxyInfoRow
+                    || position == customInfoRow || position == zalgoFilterInfoRow) return 2;
             return 1;
         }
 
@@ -245,14 +271,19 @@ public class MengramSettingsActivity extends BaseFragment {
             if (type == 0) {
                 TextCheckCell cell = (TextCheckCell) holder.itemView;
                 if (position == wssProxyRow) {
-                    boolean isEnabled = ApplicationLoader.applicationContext
-                            .getSharedPreferences("mengram_settings", 0)
-                            .getBoolean("wss_proxy_enabled", false);
-                    cell.setTextAndCheck("WSS-прокси (CloudFlare)", isEnabled, true);
+                    cell.setTextAndCheck("WSS-прокси (CloudFlare)", MengramProxyService.isWssEnabled(), true);
                 } else if (position == wssAutoRestartRow) {
                     cell.setTextAndCheck("Авто-перезапуск WSS", MengramProxyService.isAutoRestartEnabled(), true);
                 } else if (position == autoProxyRow) {
                     cell.setTextAndCheck("Авто-подбор прокси", MengramProxyEngine.isMTProtoEnabled(), true);
+                } else if (position == ghostOnlineRow) {
+                    cell.setTextAndCheck("Призрак: скрыть «в сети»", MengramCustomization.isGhostOnline(), true);
+                } else if (position == ghostTypingRow) {
+                    cell.setTextAndCheck("Призрак: скрыть «печатает»", MengramCustomization.isGhostTyping(), true);
+                } else if (position == hideTypingRow) {
+                    cell.setTextAndCheck("Не показывать чужое «печатает»", MengramCustomization.isHideTyping(), true);
+                } else if (position == exactNumbersRow) {
+                    cell.setTextAndCheck("Точные числа вместо 12.3K", MengramCustomization.isExactNumbers(), true);
                 } else if (position == zalgoFilterRow) {
                     cell.setTextAndCheck("Zalgo фильтр", ZalgoFilter.isEnabled(), true);
                 }
@@ -264,11 +295,13 @@ public class MengramSettingsActivity extends BaseFragment {
             } else if (type == 2) {
                 TextInfoPrivacyCell cell = (TextInfoPrivacyCell) holder.itemView;
                 if (position == wssProxyInfoRow) {
-                    cell.setText("Использовать защищенный туннель через CloudFlare для обхода блокировок.");
+                    cell.setText("Защищённый туннель через CloudFlare для обхода блокировок. Автоматически поднимается после перезагрузки и при смене сети.");
                 } else if (position == wssAutoRestartInfoRow) {
-                    cell.setText("Автоматически перезапускает движок WebSocket прокси, если соединение зависает дольше указанного времени.");
+                    cell.setText("Перезапускает движок, если локальный порт закрыт или соединение зависает дольше указанного времени.");
                 } else if (position == autoProxyInfoRow) {
                     cell.setText("Автоматический поиск и подключение рабочих MTProto прокси.");
+                } else if (position == customInfoRow) {
+                    cell.setText("Клиентские настройки в стиле exteraGram: работают локально и не требуют серверной поддержки. Режим «призрак» может скрывать вас от собеседников, но не от администрации Telegram.");
                 } else if (position == zalgoFilterInfoRow) {
                     cell.setText("Удаляет из сообщений символы, которые визуально растягивают текст вверх и вниз.");
                 }
@@ -278,7 +311,9 @@ public class MengramSettingsActivity extends BaseFragment {
         @Override
         public boolean isEnabled(RecyclerView.ViewHolder holder) {
             int position = holder.getAdapterPosition();
-            return position == wssProxyRow || position == wssAutoRestartRow || position == wssTimeoutRow || position == autoProxyRow || position == zalgoFilterRow;
+            return position == wssProxyRow || position == wssAutoRestartRow || position == wssTimeoutRow
+                    || position == autoProxyRow || position == ghostOnlineRow || position == ghostTypingRow
+                    || position == hideTypingRow || position == exactNumbersRow || position == zalgoFilterRow;
         }
     }
 }

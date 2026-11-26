@@ -23,6 +23,8 @@ public class AppStartReceiver extends BroadcastReceiver {
                     SharedConfig.saveConfig();
                 }
                 ApplicationLoader.startPushService();
+                // Возвращаем обход блокировок после перезагрузки устройства.
+                MengramProxyService.startIfNeeded(context);
             });
         }
     }
