@@ -20,9 +20,14 @@ public class TgWsProxy {
     /** Секрету локального прокси нужен префикс dd, иначе Telegram не примет MTProto-схему. */
     private static final String SECRET_PREFIX = "dd";
 
+    /** Порт по умолчанию. Если он занят, движок поднимется на следующем свободном. */
+    public static final int DEFAULT_PORT = 1443;
+    private static final int PORT_ATTEMPTS = 16;
+
     private static volatile ProxyLibrary library;
     private static volatile String activeRawSecret = "";
     private static volatile String loadError = "";
+    private static volatile int activePort = DEFAULT_PORT;
 
     static {
         // Библиотека лежит в jniLibs: грузим её сами, чтобы JNA не искала её по путям системы.
@@ -87,6 +92,11 @@ public class TgWsProxy {
         return loadError;
     }
 
+    /** Порт, на котором реально слушает локальный прокси (может отличаться от {@link #DEFAULT_PORT}). */
+    public static int getActivePort() {
+        return activePort;
+    }
+
     public static String getPrefixedSecret(String rawSecret) {
         return SECRET_PREFIX + (rawSecret == null ? "" : rawSecret);
     }
@@ -103,6 +113,7 @@ public class TgWsProxy {
 
     /**
      * @return 0 при успешном старте, отрицательный код ошибки движка.
+     *         -2 — неверный секрет, -3 — порт занят, -4 — движок отклонил конфиг.
      */
     public static long runEngine(int port, String rawSecret) {
         activeRawSecret = rawSecret == null ? "" : rawSecret;
@@ -111,11 +122,31 @@ public class TgWsProxy {
             lib.SetPoolSize(4);
             String config = buildRuntimeConfig();
             Log.d(TAG, "Старт движка: " + config);
-            int result = lib.StartMtProtoProxy("127.0.0.1", port, activeRawSecret, config, 0);
-            if (result != 0) {
-                Log.e(TAG, "Движок вернул код " + result + ", статус: " + readStatus(lib));
+            // Свой прошлый листенер мог остаться после неудачного перезапуска: снимаем его,
+            // иначе движок ответит -3 (порт занят) и будет повторять это бесконечно.
+            try {
+                lib.StopMtProtoProxy();
+            } catch (Throwable ignored) {
             }
-            return result;
+            int lastResult = -3;
+            for (int offset = 0; offset < PORT_ATTEMPTS; offset++) {
+                int candidate = port + offset;
+                int result = lib.StartMtProtoProxy("127.0.0.1", candidate, activeRawSecret, config, 0);
+                if (result == 0) {
+                    activePort = candidate;
+                    Log.d(TAG, "Движок слушает 127.0.0.1:" + candidate);
+                    return 0;
+                }
+                lastResult = result;
+                if (result != -3) {
+                    Log.e(TAG, "Движок вернул код " + result + " на порту " + candidate
+                            + ", статус: " + readStatus(lib));
+                    return result;
+                }
+                Log.w(TAG, "Порт " + candidate + " занят, пробуем следующий");
+            }
+            Log.e(TAG, "Все порты " + port + "-" + (port + PORT_ATTEMPTS - 1) + " заняты, статус: " + readStatus(lib));
+            return lastResult;
         } catch (Throwable t) {
             loadError = String.valueOf(t);
             Log.e(TAG, "Не удалось загрузить нативный движок", t);

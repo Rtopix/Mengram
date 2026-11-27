@@ -22,7 +22,7 @@ public class MengramProxyService extends Service {
     private static final String TAG = "MengramProxy";
     private static final String CHANNEL_ID = "MengramWssChannel";
     private static final int NOTIFICATION_ID = 101;
-    public static final int LOCAL_PORT = 1443;
+    public static final int LOCAL_PORT = TgWsProxy.DEFAULT_PORT;
 
     public static volatile boolean isServiceRunning = false;
     private static volatile boolean engineRunning = false;
@@ -100,7 +100,7 @@ public class MengramProxyService extends Service {
                 } else {
                     String detail = TgWsProxy.getLoadError();
                     onEngineFailed(detail == null || detail.isEmpty()
-                            ? "код " + result : "код " + result + ", " + detail);
+                            ? describeEngineResult(result) : describeEngineResult(result) + ", " + detail);
                 }
             } catch (Throwable e) {
                 Log.e(TAG, "Критическая ошибка запуска движка", e);
@@ -109,6 +109,20 @@ public class MengramProxyService extends Service {
                 isRestarting = false;
             }
         }, "MengramWssEngine").start();
+    }
+
+    /** Коды нативного движка: -2 неверный секрет, -3 порт занят, -4 отказ по конфигу. */
+    private static String describeEngineResult(long result) {
+        if (result == -2) {
+            return "неверный секрет";
+        }
+        if (result == -3) {
+            return "порты " + LOCAL_PORT + "-" + (LOCAL_PORT + 15) + " заняты";
+        }
+        if (result == -4) {
+            return "движок отклонил настройки";
+        }
+        return "код " + result;
     }
 
     private void onEngineFailed(String reason) {
@@ -177,7 +191,7 @@ public class MengramProxyService extends Service {
 
             ProxySettings proxySettings = ProxySettings.builder()
                     .setAddress("127.0.0.1")
-                    .setPort(LOCAL_PORT)
+                    .setPort(TgWsProxy.getActivePort())
                     .setSecret(TgWsProxy.getPrefixedSecret(getRawSecret()))
                     .setType(ProxySettings.Type.MTPROTO)
                     .build();
@@ -203,7 +217,8 @@ public class MengramProxyService extends Service {
     private static boolean isLocalProxy(SharedConfig.ProxyInfo info) {
         return info != null && info.settings != null
                 && "127.0.0.1".equals(info.settings.getAddress())
-                && info.settings.getPort() == LOCAL_PORT;
+                && (info.settings.getPort() == TgWsProxy.getActivePort()
+                || info.settings.getPort() == LOCAL_PORT);
     }
 
     private void reconnectAccounts() {
@@ -242,7 +257,7 @@ public class MengramProxyService extends Service {
 
                 // Проверка порта блокирующая, поэтому выносим её в отдельный поток.
                 new Thread(() -> {
-                    boolean portAlive = isPortOpen("127.0.0.1", LOCAL_PORT, 1500);
+                    boolean portAlive = isPortOpen("127.0.0.1", TgWsProxy.getActivePort(), 1500);
                     AndroidUtilities.runOnUIThread(() -> handleWatchdogResult(portAlive, state, connected));
                 }, "MengramWssWatchdog").start();
 
@@ -258,7 +273,7 @@ public class MengramProxyService extends Service {
         if (!isServiceRunning || !isAutoRestartEnabled() || isRestarting) return;
 
         if (!portAlive) {
-            Log.e(TAG, "Watchdog: локальный порт " + LOCAL_PORT + " закрыт, перезапуск");
+            Log.e(TAG, "Watchdog: локальный порт " + TgWsProxy.getActivePort() + " закрыт, перезапуск");
             engineRunning = false;
             restartEngine();
             return;
@@ -300,7 +315,7 @@ public class MengramProxyService extends Service {
                 public void onAvailable(Network network) {
                     // После смены сети (Wi-Fi -> LTE) старый туннель часто мёртв: проверяем порт.
                     new Thread(() -> {
-                        boolean alive = isPortOpen("127.0.0.1", LOCAL_PORT, 1500);
+                        boolean alive = isPortOpen("127.0.0.1", TgWsProxy.getActivePort(), 1500);
                         if (!alive) {
                             AndroidUtilities.runOnUIThread(() -> {
                                 if (!engineRunning) startEngine();

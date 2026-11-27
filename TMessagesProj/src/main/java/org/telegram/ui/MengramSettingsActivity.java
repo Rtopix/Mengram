@@ -3,6 +3,7 @@ package org.telegram.ui;
 import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.TypedValue;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.EditText;
@@ -161,6 +162,7 @@ public class MengramSettingsActivity extends BaseFragment {
 
     @Override
     public View createView(Context context) {
+        setHasOwnBackground(true);
         actionBar.setBackButtonImage(R.drawable.ic_ab_back);
         actionBar.setTitle("Mengram");
         actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
@@ -181,9 +183,19 @@ public class MengramSettingsActivity extends BaseFragment {
         tabs.setDelegate(new ScrollSlidingTextTabStrip.ScrollSlidingTabStripDelegate() {
             @Override
             public void onPageSelected(int id, boolean forward) {
+                if (currentTab == id) {
+                    return;
+                }
                 currentTab = id;
-                updateRows();
-                listAdapter.notifyDataSetChanged();
+                // Смена набора строк откладывается на следующий кадр: колбэк таба приходит
+                // посреди анимации индикатора, и notifyDataSetChanged внутри неё роняет список.
+                AndroidUtilities.runOnUIThread(() -> {
+                    if (isFinished || listAdapter == null) {
+                        return;
+                    }
+                    updateRows();
+                    listAdapter.notifyDataSetChanged();
+                });
             }
 
             @Override
@@ -193,7 +205,18 @@ public class MengramSettingsActivity extends BaseFragment {
         container.addView(tabs, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 44));
 
         listView = new RecyclerListView(context);
-        listView.setLayoutManager(new LinearLayoutManager(context, LinearLayoutManager.VERTICAL, false));
+        // Штатное оформление списка настроек: серый фон и секции со скруглениями.
+        // Без этого ячейки прозрачные и экран выглядит просто чёрным.
+        listView.setSections();
+        listView.setSectionsDrawBackground(true);
+        listView.setItemAnimator(null);
+        listView.setLayoutAnimation(null);
+        listView.setLayoutManager(new LinearLayoutManager(context, LinearLayoutManager.VERTICAL, false) {
+            @Override
+            public boolean supportsPredictiveItemAnimations() {
+                return false;
+            }
+        });
         listAdapter = new ListAdapter(context);
         listView.setAdapter(listAdapter);
         listView.setClipToPadding(false);
@@ -245,11 +268,21 @@ public class MengramSettingsActivity extends BaseFragment {
         return fragmentView;
     }
 
+    /** Голый EditText рисует чёрный текст без темы — задаём цвета и фон как в диалогах Telegram. */
+    private EditText createDialogInput(Context context) {
+        EditText input = new EditText(context);
+        input.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
+        input.setTextColor(Theme.getColor(Theme.key_dialogTextBlack));
+        input.setHintTextColor(Theme.getColor(Theme.key_dialogTextHint));
+        input.setBackground(Theme.createEditTextDrawable(context, true));
+        return input;
+    }
+
     private void showTimeoutDialog() {
         AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
         builder.setTitle("Таймаут перезапуска");
 
-        final EditText input = new EditText(getParentActivity());
+        final EditText input = createDialogInput(getParentActivity());
         input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
         input.setText(String.valueOf(MengramProxyService.getWatchdogTimeout()));
         input.setSelection(input.getText().length());
@@ -285,7 +318,7 @@ public class MengramSettingsActivity extends BaseFragment {
         AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
         builder.setTitle("Домен Cloudflare");
 
-        final EditText input = new EditText(getParentActivity());
+        final EditText input = createDialogInput(getParentActivity());
         input.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI);
         input.setText(MengramWssDomains.getCustomDomain());
         input.setHint("example.com");
