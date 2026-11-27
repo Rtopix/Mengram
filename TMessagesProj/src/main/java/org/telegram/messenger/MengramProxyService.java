@@ -51,6 +51,7 @@ public class MengramProxyService extends Service {
         createNotificationChannel();
         startForeground(NOTIFICATION_ID, buildNotification("Запуск движка..."));
 
+        MengramWssDomains.refreshAsync(this);
         registerNetworkCallback();
         startEngine();
 
@@ -87,6 +88,7 @@ public class MengramProxyService extends Service {
                     AndroidUtilities.runOnUIThread(() -> {
                         try {
                             applyProxySettings(finalSecret);
+                            Log.i(TAG, "Маршруты: " + TgWsProxy.getRouteStats());
                             startWatchdog();
                             updateNotification("WSS прокси работает");
                             reconnectAccounts();
