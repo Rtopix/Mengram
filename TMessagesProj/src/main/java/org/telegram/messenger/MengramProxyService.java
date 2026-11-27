@@ -26,6 +26,8 @@ public class MengramProxyService extends Service {
 
     public static volatile boolean isServiceRunning = false;
     private static volatile boolean engineRunning = false;
+    /** Короткое человекочитаемое состояние для экрана настроек. */
+    private static volatile String status = "выключен";
 
     private final Handler watchdogHandler = new Handler(Looper.getMainLooper());
     private Runnable watchdogRunnable;
@@ -47,9 +49,14 @@ public class MengramProxyService extends Service {
             return START_STICKY;
         }
         isServiceRunning = true;
+        setStatus("запуск");
 
         createNotificationChannel();
         startForeground(NOTIFICATION_ID, buildNotification("Запуск движка..."));
+
+        // Запись в списке прокси Telegram нужна сразу, не дожидаясь старта движка:
+        // иначе пользователь включает обход и не видит добавленного прокси.
+        applyLocalProxyEnabled(true);
 
         MengramWssDomains.refreshAsync(this);
         registerNetworkCallback();
@@ -69,25 +76,18 @@ public class MengramProxyService extends Service {
         new Thread(() -> {
             try {
                 Log.d(TAG, "Запуск движка...");
-                SharedPreferences prefs = getMengramPrefs();
-                String rawSecret = prefs.getString("wss_secret", "");
-                if (rawSecret == null || rawSecret.isEmpty()) {
-                    rawSecret = TgWsProxy.generateSecret();
-                    prefs.edit().putString("wss_secret", rawSecret).apply();
-                }
+                String rawSecret = getRawSecret();
 
                 long result = TgWsProxy.runEngine(LOCAL_PORT, rawSecret);
                 if (result == 0) {
                     engineRunning = true;
                     failedStarts = 0;
-                    String engineSecret = TgWsProxy.getSecret();
-                    final String finalSecret = engineSecret == null || engineSecret.isEmpty()
-                            ? rawSecret : engineSecret;
-                    Log.d(TAG, "Движок готов. Secret: " + finalSecret);
+                    setStatus("работает");
+                    Log.d(TAG, "Движок готов, секрет: " + TgWsProxy.getSecret());
 
                     AndroidUtilities.runOnUIThread(() -> {
                         try {
-                            applyProxySettings(finalSecret);
+                            applyLocalProxyEnabled(true);
                             Log.i(TAG, "Маршруты: " + TgWsProxy.getRouteStats());
                             startWatchdog();
                             updateNotification("WSS прокси работает");
@@ -98,7 +98,9 @@ public class MengramProxyService extends Service {
                         }
                     });
                 } else {
-                    onEngineFailed("код " + result);
+                    String detail = TgWsProxy.getLoadError();
+                    onEngineFailed(detail == null || detail.isEmpty()
+                            ? "код " + result : "код " + result + ", " + detail);
                 }
             } catch (Throwable e) {
                 Log.e(TAG, "Критическая ошибка запуска движка", e);
@@ -112,6 +114,7 @@ public class MengramProxyService extends Service {
     private void onEngineFailed(String reason) {
         engineRunning = false;
         failedStarts++;
+        setStatus("ошибка: " + reason);
         Log.e(TAG, "Движок не запустился: " + reason + " (попытка " + failedStarts + ")");
         // WSS остаётся единственным каналом: никаких автоматических переключений, просто повторяем
         // запуск с нарастающей паузой, пока движок не поднимется.
@@ -123,6 +126,7 @@ public class MengramProxyService extends Service {
     private void restartEngine() {
         if (isRestarting) return;
         isRestarting = true;
+        setStatus("перезапуск");
         updateNotification("Перезапуск WSS прокси...");
         new Thread(() -> {
             try {
@@ -142,30 +146,64 @@ public class MengramProxyService extends Service {
     // Proxy settings
     // ---------------------------------------------------------------------------------------------
 
-    private void applyProxySettings(String finalSecret) {
-        SharedConfig.loadProxyList();
+    /**
+     * Прописывает (или убирает) наш туннель в списке прокси Telegram.
+     * Вызывается сразу при включении, не дожидаясь готовности движка: запись должна
+     * появиться в списке прокси даже если нативный движок ещё поднимается.
+     */
+    public static void applyLocalProxyEnabled(boolean enabled) {
+        try {
+            SharedConfig.loadProxyList();
+            for (int i = SharedConfig.proxyList.size() - 1; i >= 0; i--) {
+                if (isLocalProxy(SharedConfig.proxyList.get(i))) {
+                    SharedConfig.proxyList.remove(i);
+                }
+            }
+            if (isLocalProxy(SharedConfig.currentProxy)) {
+                SharedConfig.currentProxy = null;
+            }
 
-        ProxySettings proxySettings = ProxySettings.builder()
-                .setAddress("127.0.0.1")
-                .setPort(LOCAL_PORT)
-                .setSecret(finalSecret)
-                .setType(ProxySettings.Type.MTPROTO)
-                .build();
-        SharedConfig.ProxyInfo proxy = new SharedConfig.ProxyInfo(proxySettings);
+            if (!enabled) {
+                SharedConfig.saveProxyList();
+                MessagesController.getGlobalMainSettings().edit()
+                        .putBoolean("proxy_enabled", false)
+                        .commit();
+                NotificationCenter.getGlobalInstance()
+                        .postNotificationName(NotificationCenter.proxySettingsChanged);
+                ConnectionsManager.setProxySettings(false, null);
+                setStatus("выключен");
+                return;
+            }
 
-        SharedConfig.proxyList.clear();
-        SharedConfig.proxyList.add(0, proxy);
-        SharedConfig.currentProxy = proxy;
-        SharedConfig.saveProxyList();
+            ProxySettings proxySettings = ProxySettings.builder()
+                    .setAddress("127.0.0.1")
+                    .setPort(LOCAL_PORT)
+                    .setSecret(TgWsProxy.getPrefixedSecret(getRawSecret()))
+                    .setType(ProxySettings.Type.MTPROTO)
+                    .build();
+            SharedConfig.ProxyInfo proxy = new SharedConfig.ProxyInfo(proxySettings);
+            SharedConfig.proxyList.add(0, proxy);
+            SharedConfig.currentProxy = proxy;
+            SharedConfig.saveProxyList();
 
-        SharedPreferences.Editor editor = MessagesController.getGlobalMainSettings().edit();
-        editor.putBoolean("proxy_enabled", true);
-        proxySettings.toSharedPreferences(editor);
-        editor.commit();
+            SharedPreferences.Editor editor = MessagesController.getGlobalMainSettings().edit();
+            editor.putBoolean("proxy_enabled", true);
+            proxySettings.toSharedPreferences(editor);
+            editor.commit();
 
-        NotificationCenter.getGlobalInstance()
-                .postNotificationName(NotificationCenter.proxySettingsChanged);
-        ConnectionsManager.setProxySettings(true, proxySettings);
+            NotificationCenter.getGlobalInstance()
+                    .postNotificationName(NotificationCenter.proxySettingsChanged);
+            ConnectionsManager.setProxySettings(true, proxySettings);
+        } catch (Throwable t) {
+            setStatus("ошибка списка прокси");
+            FileLog.e(t);
+        }
+    }
+
+    private static boolean isLocalProxy(SharedConfig.ProxyInfo info) {
+        return info != null && info.settings != null
+                && "127.0.0.1".equals(info.settings.getAddress())
+                && info.settings.getPort() == LOCAL_PORT;
     }
 
     private void reconnectAccounts() {
@@ -304,8 +342,14 @@ public class MengramProxyService extends Service {
     // ---------------------------------------------------------------------------------------------
 
     public static void startIfNeeded(Context context) {
-        if (!isWssEnabled() || isServiceRunning) return;
+        if (!isWssEnabled()) return;
+        if (isServiceRunning) {
+            // Сервис уже жив, а записи прокси может не быть (например после перезапуска процесса).
+            applyLocalProxyEnabled(true);
+            return;
+        }
         try {
+            setStatus("запуск");
             Intent intent = new Intent(context, MengramProxyService.class);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent);
@@ -313,6 +357,7 @@ public class MengramProxyService extends Service {
                 context.startService(intent);
             }
         } catch (Exception e) {
+            setStatus("ошибка запуска сервиса");
             FileLog.e(e);
         }
     }
@@ -323,6 +368,25 @@ public class MengramProxyService extends Service {
         } catch (Exception e) {
             FileLog.e(e);
         }
+    }
+
+    public static String getStatus() {
+        return status;
+    }
+
+    private static void setStatus(String value) {
+        status = value;
+    }
+
+    /** Секрет движка хранится в prefs: он нужен и движку, и записи прокси в списке Telegram. */
+    public static String getRawSecret() {
+        SharedPreferences prefs = getMengramPrefs();
+        String secret = prefs.getString("wss_secret", "");
+        if (secret == null || secret.isEmpty()) {
+            secret = TgWsProxy.generateSecret();
+            prefs.edit().putString("wss_secret", secret).apply();
+        }
+        return secret;
     }
 
     public static boolean isWssEnabled() {
@@ -386,6 +450,7 @@ public class MengramProxyService extends Service {
         TgWsProxy.stop();
         engineRunning = false;
         isServiceRunning = false;
+        setStatus(isWssEnabled() ? "остановлен" : "выключен");
         stopForeground(true);
         super.onDestroy();
     }

@@ -1,38 +1,40 @@
 package org.telegram.ui;
 
 import android.content.Context;
-import android.content.SharedPreferences;
-import android.graphics.Rect;
-import android.graphics.drawable.GradientDrawable;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+
+import androidx.recyclerview.widget.LinearLayoutManager;
+import androidx.recyclerview.widget.RecyclerView;
+
 import org.telegram.messenger.AndroidUtilities;
-import org.telegram.messenger.ApplicationLoader;
-import org.telegram.messenger.FileLog;
 import org.telegram.messenger.MengramCustomization;
-import org.telegram.messenger.MengramDesign;
 import org.telegram.messenger.MengramProxyEngine;
 import org.telegram.messenger.MengramProxyService;
 import org.telegram.messenger.MengramWssDomains;
-import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
-import org.telegram.messenger.ZalgoFilter;
-import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.Cells.HeaderCell;
+import org.telegram.ui.Cells.ShadowSectionCell;
 import org.telegram.ui.Cells.TextCheckCell;
 import org.telegram.ui.Cells.TextInfoPrivacyCell;
 import org.telegram.ui.Cells.TextSettingsCell;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.ScrollSlidingTextTabStrip;
-import androidx.recyclerview.widget.LinearLayoutManager;
-import androidx.recyclerview.widget.RecyclerView;
 
+/**
+ * Настройки Mengram. Оформление — обычный Telegram: штатные ячейки, серый фон,
+ * синие заголовки секций, без карточек и перекрашенных акцентов.
+ */
 public class MengramSettingsActivity extends BaseFragment {
 
     private RecyclerListView listView;
@@ -40,89 +42,127 @@ public class MengramSettingsActivity extends BaseFragment {
     private ScrollSlidingTextTabStrip tabs;
 
     private int currentTab = 0;
-    private final static int TAB_PROXY = 0;
-    private final static int TAB_CUSTOM = 1;
-    private final static int TAB_FILTERS = 2;
+    private static final int TAB_PROXY = 0;
+    private static final int TAB_CUSTOM = 1;
 
+    private int proxyHeaderRow;
     private int wssProxyRow;
-    private int wssProxyInfoRow;
+    private int wssStatusRow;
+    private int proxyInfoRow;
+    private int tunnelHeaderRow;
     private int wssAutoRestartRow;
     private int wssTimeoutRow;
     private int wssTlsRow;
     private int wssDomainRow;
-    private int wssAutoRestartInfoRow;
+    private int tunnelInfoRow;
+    private int fallbackHeaderRow;
     private int autoProxyRow;
     private int autoProxyInfoRow;
-    private int headerRow;
-    private int dynamicColorsRow;
-    private int accentRow;
+
+    private int privacyHeaderRow;
     private int ghostOnlineRow;
     private int ghostTypingRow;
     private int hideTypingRow;
+    private int messagesHeaderRow;
     private int exactNumbersRow;
-    private int customInfoRow;
-    private int zalgoFilterRow;
-    private int zalgoFilterInfoRow;
+    private int customShadowRow;
+
+    private int shadowRow;
     private int rowCount;
+
+    private final Handler statusHandler = new Handler(Looper.getMainLooper());
+    private String lastStatusText = "";
+    private final Runnable statusTicker = new Runnable() {
+        @Override
+        public void run() {
+            String current = MengramProxyService.getStatus();
+            if (listAdapter != null && wssStatusRow >= 0 && !current.equals(lastStatusText)) {
+                lastStatusText = current;
+                listAdapter.notifyItemChanged(wssStatusRow);
+            }
+            statusHandler.postDelayed(this, 1000);
+        }
+    };
 
     @Override
     public boolean onFragmentCreate() {
         updateRows();
-        ZalgoFilter.loadSettings();
         return super.onFragmentCreate();
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        statusHandler.removeCallbacks(statusTicker);
+        statusHandler.postDelayed(statusTicker, 1000);
+    }
+
+    @Override
+    public void onPause() {
+        super.onPause();
+        statusHandler.removeCallbacks(statusTicker);
+    }
+
+    @Override
+    public void onFragmentDestroy() {
+        statusHandler.removeCallbacks(statusTicker);
+        super.onFragmentDestroy();
     }
 
     private void updateRows() {
         rowCount = 0;
+        proxyHeaderRow = -1;
         wssProxyRow = -1;
-        wssProxyInfoRow = -1;
+        wssStatusRow = -1;
+        proxyInfoRow = -1;
+        tunnelHeaderRow = -1;
         wssAutoRestartRow = -1;
         wssTimeoutRow = -1;
         wssTlsRow = -1;
         wssDomainRow = -1;
-        wssAutoRestartInfoRow = -1;
+        tunnelInfoRow = -1;
+        fallbackHeaderRow = -1;
         autoProxyRow = -1;
         autoProxyInfoRow = -1;
-        headerRow = -1;
-        dynamicColorsRow = -1;
-        accentRow = -1;
+        privacyHeaderRow = -1;
         ghostOnlineRow = -1;
         ghostTypingRow = -1;
         hideTypingRow = -1;
+        messagesHeaderRow = -1;
         exactNumbersRow = -1;
-        customInfoRow = -1;
-        zalgoFilterRow = -1;
-        zalgoFilterInfoRow = -1;
+        customShadowRow = -1;
+        shadowRow = -1;
 
-        headerRow = rowCount++;
         if (currentTab == TAB_PROXY) {
+            proxyHeaderRow = rowCount++;
             wssProxyRow = rowCount++;
-            wssProxyInfoRow = rowCount++;
+            wssStatusRow = rowCount++;
+            proxyInfoRow = rowCount++;
+            tunnelHeaderRow = rowCount++;
             wssAutoRestartRow = rowCount++;
             wssTimeoutRow = rowCount++;
             wssTlsRow = rowCount++;
             wssDomainRow = rowCount++;
-            wssAutoRestartInfoRow = rowCount++;
+            tunnelInfoRow = rowCount++;
+            fallbackHeaderRow = rowCount++;
             autoProxyRow = rowCount++;
             autoProxyInfoRow = rowCount++;
-        } else if (currentTab == TAB_CUSTOM) {
-            dynamicColorsRow = rowCount++;
-            accentRow = rowCount++;
+        } else {
+            privacyHeaderRow = rowCount++;
             ghostOnlineRow = rowCount++;
             ghostTypingRow = rowCount++;
             hideTypingRow = rowCount++;
+            shadowRow = rowCount++;
+            messagesHeaderRow = rowCount++;
             exactNumbersRow = rowCount++;
-            customInfoRow = rowCount++;
-        } else if (currentTab == TAB_FILTERS) {
-            zalgoFilterRow = rowCount++;
-            zalgoFilterInfoRow = rowCount++;
+            customShadowRow = rowCount++;
         }
     }
 
     @Override
     public View createView(Context context) {
         actionBar.setBackButtonImage(R.drawable.ic_ab_back);
-        actionBar.setTitle("Mengram Settings");
+        actionBar.setTitle("Mengram");
         actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
             @Override
             public void onItemClick(int id) {
@@ -132,12 +172,12 @@ public class MengramSettingsActivity extends BaseFragment {
 
         LinearLayout container = new LinearLayout(context);
         container.setOrientation(LinearLayout.VERTICAL);
+        container.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundGray));
         fragmentView = container;
 
         tabs = new ScrollSlidingTextTabStrip(context, getResourceProvider());
         tabs.addTextTab(TAB_PROXY, "Обход");
         tabs.addTextTab(TAB_CUSTOM, "Кастомизация");
-        tabs.addTextTab(TAB_FILTERS, "Фильтры");
         tabs.setDelegate(new ScrollSlidingTextTabStrip.ScrollSlidingTabStripDelegate() {
             @Override
             public void onPageSelected(int id, boolean forward) {
@@ -152,87 +192,41 @@ public class MengramSettingsActivity extends BaseFragment {
         });
         container.addView(tabs, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 44));
 
-        MengramDesign.applyAccent();
-
         listView = new RecyclerListView(context);
         listView.setLayoutManager(new LinearLayoutManager(context, LinearLayoutManager.VERTICAL, false));
         listAdapter = new ListAdapter(context);
         listView.setAdapter(listAdapter);
         listView.setClipToPadding(false);
-        listView.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(8), AndroidUtilities.dp(10), AndroidUtilities.dp(16));
-        listView.addItemDecoration(new RecyclerView.ItemDecoration() {
-            @Override
-            public void getItemOffsets(Rect outRect, View view, RecyclerView parent, RecyclerView.State state) {
-                int position = parent.getChildAdapterPosition(view);
-                if (position == headerRow) {
-                    outRect.top = AndroidUtilities.dp(6);
-                    outRect.bottom = AndroidUtilities.dp(4);
-                } else {
-                    outRect.top = AndroidUtilities.dp(2);
-                    outRect.bottom = AndroidUtilities.dp(2);
-                }
-            }
-        });
+        container.addView(listView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
 
         listView.setOnItemClickListener((view, position, x, y) -> {
             if (position == wssProxyRow) {
-                boolean newState = !MengramProxyService.isWssEnabled();
-                MengramProxyService.setWssEnabled(newState);
-
-                if (newState) {
+                boolean enable = !MengramProxyService.isWssEnabled();
+                MengramProxyService.setWssEnabled(enable);
+                if (enable) {
+                    // Прокси прописываем сразу, движок догонит: иначе в списке прокси пусто.
+                    MengramProxyService.applyLocalProxyEnabled(true);
                     MengramProxyService.startIfNeeded(getParentActivity());
                 } else {
                     MengramProxyService.stop(getParentActivity());
-                    disableProxyInTelegram();
+                    MengramProxyService.applyLocalProxyEnabled(false);
                 }
-
                 listAdapter.notifyItemChanged(wssProxyRow);
+                listAdapter.notifyItemChanged(wssStatusRow);
             } else if (position == autoProxyRow) {
-                boolean enabled = !MengramProxyEngine.isMTProtoEnabled();
-                MengramProxyEngine.toggleMTProto(enabled);
+                MengramProxyEngine.toggleMTProto(!MengramProxyEngine.isMTProtoEnabled());
                 listAdapter.notifyItemChanged(autoProxyRow);
             } else if (position == wssAutoRestartRow) {
-                boolean enabled = !MengramProxyService.isAutoRestartEnabled();
-                MengramProxyService.setAutoRestartEnabled(enabled);
+                MengramProxyService.setAutoRestartEnabled(!MengramProxyService.isAutoRestartEnabled());
                 listAdapter.notifyItemChanged(wssAutoRestartRow);
             } else if (position == wssTimeoutRow) {
-                AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
-                builder.setTitle("Таймаут переподключения (сек)");
-
-                final android.widget.EditText input = new android.widget.EditText(getParentActivity());
-                input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
-                input.setText(String.valueOf(MengramProxyService.getWatchdogTimeout()));
-                input.setSelection(input.getText().length());
-                FrameLayout inputContainer = new FrameLayout(getParentActivity());
-                int pad = AndroidUtilities.dp(24);
-                inputContainer.addView(input, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
-                inputContainer.setPadding(pad, 0, pad, 0);
-                builder.setView(inputContainer);
-
-                builder.setPositiveButton("OK", (dialog, which) -> {
-                    try {
-                        int val = Integer.parseInt(input.getText().toString().trim());
-                        if (val < 1) val = 1;
-                        if (val > 60) val = 60;
-                        MengramProxyService.setWatchdogTimeout(val);
-                        listAdapter.notifyItemChanged(wssTimeoutRow);
-                        listAdapter.notifyItemChanged(wssAutoRestartInfoRow);
-                    } catch (NumberFormatException ignored) {}
-                });
-                builder.setNegativeButton("Отмена", null);
-                showDialog(builder.create());
+                showTimeoutDialog();
             } else if (position == wssTlsRow) {
                 MengramWssDomains.setTlsEnabled(!MengramWssDomains.isTlsEnabled());
                 listAdapter.notifyItemChanged(wssTlsRow);
                 restartWss();
             } else if (position == wssDomainRow) {
                 showDomainDialog();
-            } else if (position == dynamicColorsRow) {
-                MengramDesign.setDynamic(!MengramDesign.isDynamic());
-                MengramDesign.applyAccent();
-                listAdapter.notifyDataSetChanged();
-            } else if (position == accentRow) {
-                showAccentDialog();
             } else if (position == ghostOnlineRow) {
                 MengramCustomization.setGhostOnline(!MengramCustomization.isGhostOnline());
                 listAdapter.notifyItemChanged(ghostOnlineRow);
@@ -245,27 +239,34 @@ public class MengramSettingsActivity extends BaseFragment {
             } else if (position == exactNumbersRow) {
                 MengramCustomization.setExactNumbers(!MengramCustomization.isExactNumbers());
                 listAdapter.notifyItemChanged(exactNumbersRow);
-            } else if (position == zalgoFilterRow) {
-                boolean enabled = !ZalgoFilter.isEnabled();
-                ZalgoFilter.setEnabled(enabled);
-                listAdapter.notifyItemChanged(zalgoFilterRow);
             }
         });
-
-        container.addView(listView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
-        container.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundGray));
 
         return fragmentView;
     }
 
-    private void showAccentDialog() {
+    private void showTimeoutDialog() {
         AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
-        builder.setTitle("Акцентный цвет");
-        builder.setItems(MengramDesign.ACCENT_NAMES, (dialog, which) -> {
-            MengramDesign.setAccentIndex(which);
-            MengramDesign.setDynamic(false);
-            MengramDesign.applyAccent();
-            listAdapter.notifyDataSetChanged();
+        builder.setTitle("Таймаут перезапуска");
+
+        final EditText input = new EditText(getParentActivity());
+        input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        input.setText(String.valueOf(MengramProxyService.getWatchdogTimeout()));
+        input.setSelection(input.getText().length());
+        FrameLayout inputContainer = new FrameLayout(getParentActivity());
+        int pad = AndroidUtilities.dp(24);
+        inputContainer.addView(input, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        inputContainer.setPadding(pad, 0, pad, 0);
+        builder.setView(inputContainer);
+
+        builder.setPositiveButton("OK", (dialog, which) -> {
+            try {
+                int value = Integer.parseInt(input.getText().toString().trim());
+                value = Math.max(1, Math.min(60, value));
+                MengramProxyService.setWatchdogTimeout(value);
+                listAdapter.notifyItemChanged(wssTimeoutRow);
+            } catch (NumberFormatException ignored) {
+            }
         });
         builder.setNegativeButton("Отмена", null);
         showDialog(builder.create());
@@ -282,10 +283,9 @@ public class MengramSettingsActivity extends BaseFragment {
 
     private void showDomainDialog() {
         AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
-        builder.setTitle("Свой домен Cloudflare");
-        builder.setMessage("Введите домен, который работает в вашей сети. Пустое поле — автоматический список.");
+        builder.setTitle("Домен Cloudflare");
 
-        final android.widget.EditText input = new android.widget.EditText(getParentActivity());
+        final EditText input = new EditText(getParentActivity());
         input.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI);
         input.setText(MengramWssDomains.getCustomDomain());
         input.setHint("example.com");
@@ -305,138 +305,116 @@ public class MengramSettingsActivity extends BaseFragment {
         showDialog(builder.create());
     }
 
-    private void disableProxyInTelegram() {
-        try {
-            SharedPreferences mainPrefs = org.telegram.messenger.MessagesController.getGlobalMainSettings();
-            mainPrefs.edit()
-                    .putBoolean("proxy_enabled", false)
-                    .remove("proxy_ip")
-                    .remove("proxy_port")
-                    .remove("proxy_user")
-                    .remove("proxy_pass")
-                    .remove("proxy_secret")
-                    .remove("proxy_type")
-                    .commit();
-
-            NotificationCenter.getGlobalInstance()
-                    .postNotificationName(NotificationCenter.proxySettingsChanged);
-        } catch (Exception e) {
-            FileLog.e(e);
-        }
-        ConnectionsManager.setProxySettings(false, null);
-    }
-
     private class ListAdapter extends RecyclerListView.SelectionAdapter {
-        private Context mContext;
-        public ListAdapter(Context context) { mContext = context; }
+        private final Context mContext;
+
+        ListAdapter(Context context) {
+            mContext = context;
+        }
 
         @Override
-        public int getItemCount() { return rowCount; }
+        public int getItemCount() {
+            return rowCount;
+        }
 
         @Override
         public int getItemViewType(int position) {
-            if (position == headerRow) return 3;
-            if (position == wssProxyRow || position == wssAutoRestartRow || position == autoProxyRow
-                    || position == wssTlsRow || position == dynamicColorsRow
-                    || position == ghostOnlineRow || position == ghostTypingRow
-                    || position == hideTypingRow || position == exactNumbersRow
-                    || position == zalgoFilterRow) return 0;
-            if (position == wssTimeoutRow || position == wssDomainRow || position == accentRow) return 1;
-            if (position == wssProxyInfoRow || position == wssAutoRestartInfoRow || position == autoProxyInfoRow
-                    || position == customInfoRow || position == zalgoFilterInfoRow) return 2;
-            return 1;
+            if (position == proxyHeaderRow || position == tunnelHeaderRow
+                    || position == fallbackHeaderRow || position == privacyHeaderRow
+                    || position == messagesHeaderRow) return 3;
+            if (position == shadowRow || position == customShadowRow) return 4;
+            if (position == proxyInfoRow || position == tunnelInfoRow
+                    || position == autoProxyInfoRow) return 2;
+            if (position == wssTimeoutRow || position == wssDomainRow || position == wssStatusRow) return 1;
+            return 0;
         }
 
         @Override
         public RecyclerView.ViewHolder onCreateViewHolder(ViewGroup parent, int viewType) {
             View view;
-            if (viewType == 3) {
-                android.widget.TextView header = new android.widget.TextView(mContext);
-                header.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 13);
-                header.setTypeface(AndroidUtilities.bold());
-                header.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(10), AndroidUtilities.dp(14), AndroidUtilities.dp(6));
-                header.setTextColor(MengramDesign.getAccentColor());
-                header.setBackgroundColor(android.graphics.Color.TRANSPARENT);
-                return new RecyclerListView.Holder(header);
+            switch (viewType) {
+                case 2:
+                    view = new TextInfoPrivacyCell(mContext);
+                    break;
+                case 3:
+                    view = new HeaderCell(mContext);
+                    break;
+                case 4:
+                    view = new ShadowSectionCell(mContext);
+                    break;
+                case 1:
+                    view = new TextSettingsCell(mContext);
+                    break;
+                case 0:
+                default:
+                    view = new TextCheckCell(mContext);
+                    break;
             }
-            if (viewType == 0) {
-                view = new TextCheckCell(mContext);
-            } else if (viewType == 1) {
-                view = new TextSettingsCell(mContext);
-            } else {
-                view = new TextInfoPrivacyCell(mContext);
-            }
-            view.setBackground(cardBackground());
             return new RecyclerListView.Holder(view);
-        }
-
-        private GradientDrawable cardBackground() {
-            GradientDrawable drawable = new GradientDrawable();
-            drawable.setColor(MengramDesign.getCardColor());
-            drawable.setCornerRadius(AndroidUtilities.dp(18));
-            return drawable;
         }
 
         @Override
         public void onBindViewHolder(RecyclerView.ViewHolder holder, int position) {
-            int type = holder.getItemViewType();
-            if (type == 3) {
-                android.widget.TextView header = (android.widget.TextView) holder.itemView;
-                if (currentTab == TAB_PROXY) {
-                    header.setText("Обход блокировок");
-                } else if (currentTab == TAB_CUSTOM) {
-                    header.setText("Внешний вид и поведение");
-                } else {
-                    header.setText("Очистка текста");
+            switch (holder.getItemViewType()) {
+                case 3: {
+                    HeaderCell cell = (HeaderCell) holder.itemView;
+                    if (position == proxyHeaderRow) {
+                        cell.setText("Обход блокировок");
+                    } else if (position == tunnelHeaderRow) {
+                        cell.setText("Туннель");
+                    } else if (position == fallbackHeaderRow) {
+                        cell.setText("Запасной вариант");
+                    } else if (position == privacyHeaderRow) {
+                        cell.setText("Приватность");
+                    } else if (position == messagesHeaderRow) {
+                        cell.setText("Сообщения");
+                    }
+                    break;
                 }
-                header.setTextColor(MengramDesign.getAccentColor());
-                return;
-            }
-            if (type == 0) {
-                TextCheckCell cell = (TextCheckCell) holder.itemView;
-                if (position == wssProxyRow) {
-                    cell.setTextAndCheck("WSS-прокси (CloudFlare)", MengramProxyService.isWssEnabled(), true);
-                } else if (position == wssAutoRestartRow) {
-                    cell.setTextAndCheck("Авто-перезапуск WSS", MengramProxyService.isAutoRestartEnabled(), true);
-                } else if (position == wssTlsRow) {
-                    cell.setTextAndCheck("TLS-туннель (443)", MengramWssDomains.isTlsEnabled(), true);
-                } else if (position == dynamicColorsRow) {
-                    cell.setTextAndCheck("Динамические цвета (Material You)", MengramDesign.isDynamic(), true);
-                } else if (position == autoProxyRow) {
-                    cell.setTextAndCheck("Авто-подбор прокси", MengramProxyEngine.isMTProtoEnabled(), true);
-                } else if (position == ghostOnlineRow) {
-                    cell.setTextAndCheck("Призрак: скрыть «в сети»", MengramCustomization.isGhostOnline(), true);
-                } else if (position == ghostTypingRow) {
-                    cell.setTextAndCheck("Призрак: скрыть «печатает»", MengramCustomization.isGhostTyping(), true);
-                } else if (position == hideTypingRow) {
-                    cell.setTextAndCheck("Не показывать чужое «печатает»", MengramCustomization.isHideTyping(), true);
-                } else if (position == exactNumbersRow) {
-                    cell.setTextAndCheck("Точные числа вместо 12.3K", MengramCustomization.isExactNumbers(), true);
-                } else if (position == zalgoFilterRow) {
-                    cell.setTextAndCheck("Zalgo фильтр", ZalgoFilter.isEnabled(), true);
+                case 2: {
+                    TextInfoPrivacyCell cell = (TextInfoPrivacyCell) holder.itemView;
+                    if (position == proxyInfoRow) {
+                        cell.setText("Туннель через Cloudflare вместо прямого подключения к Telegram. Движок сам выбирает рабочую точку входа.");
+                    } else if (position == tunnelInfoRow) {
+                        cell.setText("Перезапуск срабатывает, если туннель завис дольше таймаута. TLS отправляет трафик по порту 443.");
+                    } else if (position == autoProxyInfoRow) {
+                        cell.setText("Публичные прокси из открытых списков на случай, когда туннель недоступен.");
+                    }
+                    break;
                 }
-            } else if (type == 1) {
-                TextSettingsCell cell = (TextSettingsCell) holder.itemView;
-                if (position == wssTimeoutRow) {
-                    cell.setTextAndValue("Таймаут переподключения", MengramProxyService.getWatchdogTimeout() + " сек", true);
-                } else if (position == wssDomainRow) {
-                    String custom = MengramWssDomains.getCustomDomain();
-                    cell.setTextAndValue("Домен Cloudflare", custom.isEmpty() ? "авто" : custom, true);
-                } else if (position == accentRow) {
-                    cell.setTextAndValue("Акцентный цвет", MengramDesign.getAccentName(), true);
+                case 1: {
+                    TextSettingsCell cell = (TextSettingsCell) holder.itemView;
+                    if (position == wssStatusRow) {
+                        cell.setTextAndValue("Состояние", MengramProxyService.getStatus(), false);
+                    } else if (position == wssTimeoutRow) {
+                        cell.setTextAndValue("Таймаут перезапуска", MengramProxyService.getWatchdogTimeout() + " сек", true);
+                    } else if (position == wssDomainRow) {
+                        String custom = MengramWssDomains.getCustomDomain();
+                        cell.setTextAndValue("Домен", custom.isEmpty() ? "автоматически" : custom, true);
+                    }
+                    break;
                 }
-            } else if (type == 2) {
-                TextInfoPrivacyCell cell = (TextInfoPrivacyCell) holder.itemView;
-                if (position == wssProxyInfoRow) {
-                    cell.setText("Защищённый туннель через Cloudflare для обхода блокировок. Движок сам выбирает рабочий маршрут и домен, поднимается после перезагрузки и при смене сети.");
-                } else if (position == wssAutoRestartInfoRow) {
-                    cell.setText("Перезапускает движок, если локальный порт закрыт или соединение зависает дольше указанного времени.");
-                } else if (position == autoProxyInfoRow) {
-                    cell.setText("Автоматический поиск и подключение рабочих MTProto прокси.");
-                } else if (position == customInfoRow) {
-                    cell.setText("Клиентские настройки Mengram: работают локально и не требуют серверной поддержки. Режим «призрак» может скрывать вас от собеседников, но не от администрации Telegram.");
-                } else if (position == zalgoFilterInfoRow) {
-                    cell.setText("Удаляет из сообщений символы, которые визуально растягивают текст вверх и вниз.");
+                case 0:
+                default: {
+                    TextCheckCell cell = (TextCheckCell) holder.itemView;
+                    if (position == wssProxyRow) {
+                        cell.setTextAndCheck("WSS-прокси", MengramProxyService.isWssEnabled(), true);
+                    } else if (position == wssAutoRestartRow) {
+                        cell.setTextAndCheck("Автоматический перезапуск", MengramProxyService.isAutoRestartEnabled(), true);
+                    } else if (position == wssTlsRow) {
+                        cell.setTextAndCheck("TLS-туннель", MengramWssDomains.isTlsEnabled(), true);
+                    } else if (position == autoProxyRow) {
+                        cell.setTextAndCheck("Подбор MTProto-прокси", MengramProxyEngine.isMTProtoEnabled(), true);
+                    } else if (position == ghostOnlineRow) {
+                        cell.setTextAndCheck("Скрывать статус в сети", MengramCustomization.isGhostOnline(), true);
+                    } else if (position == ghostTypingRow) {
+                        cell.setTextAndCheck("Скрывать статус печати", MengramCustomization.isGhostTyping(), true);
+                    } else if (position == hideTypingRow) {
+                        cell.setTextAndCheck("Не показывать чужой статус печати", MengramCustomization.isHideTyping(), true);
+                    } else if (position == exactNumbersRow) {
+                        cell.setTextAndCheck("Точные числа вместо 12.3K", MengramCustomization.isExactNumbers(), true);
+                    }
+                    break;
                 }
             }
         }
@@ -445,10 +423,9 @@ public class MengramSettingsActivity extends BaseFragment {
         public boolean isEnabled(RecyclerView.ViewHolder holder) {
             int position = holder.getAdapterPosition();
             return position == wssProxyRow || position == wssAutoRestartRow || position == wssTimeoutRow
-                    || position == wssTlsRow || position == wssDomainRow
-                    || position == dynamicColorsRow || position == accentRow
+                    || position == wssTlsRow || position == wssDomainRow || position == wssStatusRow
                     || position == autoProxyRow || position == ghostOnlineRow || position == ghostTypingRow
-                    || position == hideTypingRow || position == exactNumbersRow || position == zalgoFilterRow;
+                    || position == hideTypingRow || position == exactNumbersRow;
         }
     }
 }

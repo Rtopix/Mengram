@@ -124,7 +124,6 @@ import org.telegram.messenger.LiteMode;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.LocationController;
 import org.telegram.messenger.MediaController;
-import org.telegram.messenger.MengramDesign;
 import org.telegram.messenger.MengramProxyService;
 import org.telegram.messenger.MediaDataController;
 import org.telegram.messenger.MessageObject;
@@ -457,8 +456,6 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         flagSecureReason.attach();
 
         super.onCreate(savedInstanceState);
-        // Material 3: акцент из обоев или пресета, применяется при каждом запуске.
-        MengramDesign.applyAccent();
         // Восстанавливаем WSS-туннель при каждом запуске приложения, если он включён в настройках.
         MengramProxyService.startIfNeeded(this);
         if (Build.VERSION.SDK_INT >= 24) {

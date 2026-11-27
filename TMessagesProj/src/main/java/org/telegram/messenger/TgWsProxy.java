@@ -22,6 +22,7 @@ public class TgWsProxy {
 
     private static volatile ProxyLibrary library;
     private static volatile String activeRawSecret = "";
+    private static volatile String loadError = "";
 
     static {
         // Библиотека лежит в jniLibs: грузим её сами, чтобы JNA не искала её по путям системы.
@@ -61,12 +62,33 @@ public class TgWsProxy {
             synchronized (TgWsProxy.class) {
                 local = library;
                 if (local == null) {
-                    local = Native.load("tgwsproxy", ProxyLibrary.class);
+                    try {
+                        local = Native.load("tgwsproxy", ProxyLibrary.class);
+                    } catch (Throwable first) {
+                        // По имени JNA ищет библиотеку в системных путях, а .so приложения лежит
+                        // в nativeLibraryDir: пробуем загрузить по абсолютному пути.
+                        Log.w(TAG, "JNA не нашла tgwsproxy по имени: " + first.getMessage());
+                        local = Native.load(absoluteLibraryPath(), ProxyLibrary.class);
+                    }
                     library = local;
+                    loadError = "";
                 }
             }
         }
         return local;
+    }
+
+    private static String absoluteLibraryPath() {
+        String dir = ApplicationLoader.applicationContext.getApplicationInfo().nativeLibraryDir;
+        return dir + "/libtgwsproxy.so";
+    }
+
+    public static String getLoadError() {
+        return loadError;
+    }
+
+    public static String getPrefixedSecret(String rawSecret) {
+        return SECRET_PREFIX + (rawSecret == null ? "" : rawSecret);
     }
 
     public static String generateSecret() {
@@ -95,6 +117,7 @@ public class TgWsProxy {
             }
             return result;
         } catch (Throwable t) {
+            loadError = String.valueOf(t);
             Log.e(TAG, "Не удалось загрузить нативный движок", t);
             return -100;
         }
