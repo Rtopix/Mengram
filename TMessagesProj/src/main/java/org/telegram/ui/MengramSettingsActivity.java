@@ -8,13 +8,11 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.EditText;
 import android.widget.FrameLayout;
-import android.widget.LinearLayout;
 
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import org.telegram.messenger.AndroidUtilities;
-import org.telegram.messenger.MengramCustomization;
 import org.telegram.messenger.MengramProxyEngine;
 import org.telegram.messenger.MengramProxyService;
 import org.telegram.messenger.MengramWssDomains;
@@ -24,13 +22,11 @@ import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Cells.HeaderCell;
-import org.telegram.ui.Cells.ShadowSectionCell;
 import org.telegram.ui.Cells.TextCheckCell;
 import org.telegram.ui.Cells.TextInfoPrivacyCell;
 import org.telegram.ui.Cells.TextSettingsCell;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.RecyclerListView;
-import org.telegram.ui.Components.ScrollSlidingTextTabStrip;
 
 /**
  * Настройки Mengram. Оформление — обычный Telegram: штатные ячейки, серый фон,
@@ -40,11 +36,6 @@ public class MengramSettingsActivity extends BaseFragment {
 
     private RecyclerListView listView;
     private ListAdapter listAdapter;
-    private ScrollSlidingTextTabStrip tabs;
-
-    private int currentTab = 0;
-    private static final int TAB_PROXY = 0;
-    private static final int TAB_CUSTOM = 1;
 
     private int proxyHeaderRow;
     private int wssProxyRow;
@@ -60,15 +51,6 @@ public class MengramSettingsActivity extends BaseFragment {
     private int autoProxyRow;
     private int autoProxyInfoRow;
 
-    private int privacyHeaderRow;
-    private int ghostOnlineRow;
-    private int ghostTypingRow;
-    private int hideTypingRow;
-    private int messagesHeaderRow;
-    private int exactNumbersRow;
-    private int customShadowRow;
-
-    private int shadowRow;
     private int rowCount;
 
     private final Handler statusHandler = new Handler(Looper.getMainLooper());
@@ -112,52 +94,19 @@ public class MengramSettingsActivity extends BaseFragment {
 
     private void updateRows() {
         rowCount = 0;
-        proxyHeaderRow = -1;
-        wssProxyRow = -1;
-        wssStatusRow = -1;
-        proxyInfoRow = -1;
-        tunnelHeaderRow = -1;
-        wssAutoRestartRow = -1;
-        wssTimeoutRow = -1;
-        wssTlsRow = -1;
-        wssDomainRow = -1;
-        tunnelInfoRow = -1;
-        fallbackHeaderRow = -1;
-        autoProxyRow = -1;
-        autoProxyInfoRow = -1;
-        privacyHeaderRow = -1;
-        ghostOnlineRow = -1;
-        ghostTypingRow = -1;
-        hideTypingRow = -1;
-        messagesHeaderRow = -1;
-        exactNumbersRow = -1;
-        customShadowRow = -1;
-        shadowRow = -1;
-
-        if (currentTab == TAB_PROXY) {
-            proxyHeaderRow = rowCount++;
-            wssProxyRow = rowCount++;
-            wssStatusRow = rowCount++;
-            proxyInfoRow = rowCount++;
-            tunnelHeaderRow = rowCount++;
-            wssAutoRestartRow = rowCount++;
-            wssTimeoutRow = rowCount++;
-            wssTlsRow = rowCount++;
-            wssDomainRow = rowCount++;
-            tunnelInfoRow = rowCount++;
-            fallbackHeaderRow = rowCount++;
-            autoProxyRow = rowCount++;
-            autoProxyInfoRow = rowCount++;
-        } else {
-            privacyHeaderRow = rowCount++;
-            ghostOnlineRow = rowCount++;
-            ghostTypingRow = rowCount++;
-            hideTypingRow = rowCount++;
-            shadowRow = rowCount++;
-            messagesHeaderRow = rowCount++;
-            exactNumbersRow = rowCount++;
-            customShadowRow = rowCount++;
-        }
+        proxyHeaderRow = rowCount++;
+        wssProxyRow = rowCount++;
+        wssStatusRow = rowCount++;
+        proxyInfoRow = rowCount++;
+        tunnelHeaderRow = rowCount++;
+        wssAutoRestartRow = rowCount++;
+        wssTimeoutRow = rowCount++;
+        wssTlsRow = rowCount++;
+        wssDomainRow = rowCount++;
+        tunnelInfoRow = rowCount++;
+        fallbackHeaderRow = rowCount++;
+        autoProxyRow = rowCount++;
+        autoProxyInfoRow = rowCount++;
     }
 
     @Override
@@ -171,31 +120,6 @@ public class MengramSettingsActivity extends BaseFragment {
                 if (id == -1) finishFragment();
             }
         });
-
-        LinearLayout container = new LinearLayout(context);
-        container.setOrientation(LinearLayout.VERTICAL);
-        container.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundGray));
-        fragmentView = container;
-
-        tabs = new ScrollSlidingTextTabStrip(context, getResourceProvider());
-        tabs.addTextTab(TAB_PROXY, "Обход");
-        tabs.addTextTab(TAB_CUSTOM, "Кастомизация");
-        tabs.setDelegate(new ScrollSlidingTextTabStrip.ScrollSlidingTabStripDelegate() {
-            @Override
-            public void onPageSelected(int id, boolean forward) {
-                if (currentTab == id) {
-                    return;
-                }
-                currentTab = id;
-                updateRows();
-                listAdapter.notifyDataSetChanged();
-            }
-
-            @Override
-            public void onPageScrolled(float progress) {
-            }
-        });
-        container.addView(tabs, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 44));
 
         listView = new RecyclerListView(context);
         // Штатное оформление списка настроек: серый фон и секции со скруглениями.
@@ -213,7 +137,8 @@ public class MengramSettingsActivity extends BaseFragment {
         listAdapter = new ListAdapter(context);
         listView.setAdapter(listAdapter);
         listView.setClipToPadding(false);
-        container.addView(listView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+        listView.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundGray));
+        fragmentView = listView;
 
         listView.setOnItemClickListener((view, position, x, y) -> {
             if (position == wssProxyRow) {
@@ -243,18 +168,6 @@ public class MengramSettingsActivity extends BaseFragment {
                 restartWss();
             } else if (position == wssDomainRow) {
                 showDomainDialog();
-            } else if (position == ghostOnlineRow) {
-                MengramCustomization.setGhostOnline(!MengramCustomization.isGhostOnline());
-                listAdapter.notifyItemChanged(ghostOnlineRow);
-            } else if (position == ghostTypingRow) {
-                MengramCustomization.setGhostTyping(!MengramCustomization.isGhostTyping());
-                listAdapter.notifyItemChanged(ghostTypingRow);
-            } else if (position == hideTypingRow) {
-                MengramCustomization.setHideTyping(!MengramCustomization.isHideTyping());
-                listAdapter.notifyItemChanged(hideTypingRow);
-            } else if (position == exactNumbersRow) {
-                MengramCustomization.setExactNumbers(!MengramCustomization.isExactNumbers());
-                listAdapter.notifyItemChanged(exactNumbersRow);
             }
         });
 
@@ -346,9 +259,7 @@ public class MengramSettingsActivity extends BaseFragment {
         @Override
         public int getItemViewType(int position) {
             if (position == proxyHeaderRow || position == tunnelHeaderRow
-                    || position == fallbackHeaderRow || position == privacyHeaderRow
-                    || position == messagesHeaderRow) return 3;
-            if (position == shadowRow || position == customShadowRow) return 4;
+                    || position == fallbackHeaderRow) return 3;
             if (position == proxyInfoRow || position == tunnelInfoRow
                     || position == autoProxyInfoRow) return 2;
             if (position == wssTimeoutRow || position == wssDomainRow || position == wssStatusRow) return 1;
@@ -364,9 +275,6 @@ public class MengramSettingsActivity extends BaseFragment {
                     break;
                 case 3:
                     view = new HeaderCell(mContext);
-                    break;
-                case 4:
-                    view = new ShadowSectionCell(mContext);
                     break;
                 case 1:
                     view = new TextSettingsCell(mContext);
@@ -390,10 +298,6 @@ public class MengramSettingsActivity extends BaseFragment {
                         cell.setText("Туннель");
                     } else if (position == fallbackHeaderRow) {
                         cell.setText("Запасной вариант");
-                    } else if (position == privacyHeaderRow) {
-                        cell.setText("Приватность");
-                    } else if (position == messagesHeaderRow) {
-                        cell.setText("Сообщения");
                     }
                     break;
                 }
@@ -420,9 +324,6 @@ public class MengramSettingsActivity extends BaseFragment {
                     }
                     break;
                 }
-                case 4:
-                    // ShadowSectionCell рисует только фон между секциями.
-                    break;
                 case 0:
                 default: {
                     TextCheckCell cell = (TextCheckCell) holder.itemView;
@@ -434,14 +335,6 @@ public class MengramSettingsActivity extends BaseFragment {
                         cell.setTextAndCheck("TLS-туннель", MengramWssDomains.isTlsEnabled(), true);
                     } else if (position == autoProxyRow) {
                         cell.setTextAndCheck("Подбор MTProto-прокси", MengramProxyEngine.isMTProtoEnabled(), true);
-                    } else if (position == ghostOnlineRow) {
-                        cell.setTextAndCheck("Скрывать статус в сети", MengramCustomization.isGhostOnline(), true);
-                    } else if (position == ghostTypingRow) {
-                        cell.setTextAndCheck("Скрывать статус печати", MengramCustomization.isGhostTyping(), true);
-                    } else if (position == hideTypingRow) {
-                        cell.setTextAndCheck("Не показывать чужой статус печати", MengramCustomization.isHideTyping(), true);
-                    } else if (position == exactNumbersRow) {
-                        cell.setTextAndCheck("Точные числа вместо 12.3K", MengramCustomization.isExactNumbers(), true);
                     }
                     break;
                 }
@@ -453,8 +346,7 @@ public class MengramSettingsActivity extends BaseFragment {
             int position = holder.getAdapterPosition();
             return position == wssProxyRow || position == wssAutoRestartRow || position == wssTimeoutRow
                     || position == wssTlsRow || position == wssDomainRow || position == wssStatusRow
-                    || position == autoProxyRow || position == ghostOnlineRow || position == ghostTypingRow
-                    || position == hideTypingRow || position == exactNumbersRow;
+                    || position == autoProxyRow;
         }
     }
 }

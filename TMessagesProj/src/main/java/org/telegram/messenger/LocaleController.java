@@ -2890,12 +2890,6 @@ public class LocaleController {
     }
 
     public static String formatShortNumber(int number, int[] rounded) {
-        if (MengramCustomization.isExactNumbers()) {
-            if (rounded != null) {
-                rounded[0] = number;
-            }
-            return String.valueOf(number);
-        }
         StringBuilder K = new StringBuilder();
         int lastDec = 0;
         int KCount = 0;
