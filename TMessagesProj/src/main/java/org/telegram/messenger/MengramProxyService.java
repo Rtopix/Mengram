@@ -1,5 +1,4 @@
 package org.telegram.messenger;
-
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -17,18 +16,14 @@ import android.util.Log;
 import androidx.core.app.NotificationCompat;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.utils.proxy.ProxySettings;
-
 public class MengramProxyService extends Service {
     private static final String TAG = "MengramProxy";
     private static final String CHANNEL_ID = "MengramWssChannel";
     private static final int NOTIFICATION_ID = 101;
     public static final int LOCAL_PORT = TgWsProxy.DEFAULT_PORT;
-
     public static volatile boolean isServiceRunning = false;
     private static volatile boolean engineRunning = false;
-    /** Короткое человекочитаемое состояние для экрана настроек. */
     private static volatile String status = "выключен";
-
     private final Handler watchdogHandler = new Handler(Looper.getMainLooper());
     private Runnable watchdogRunnable;
     private ConnectivityManager.NetworkCallback networkCallback;
@@ -36,12 +31,10 @@ public class MengramProxyService extends Service {
     private volatile int watchdogRestartCount;
     private volatile int failedStarts;
     private volatile boolean isRestarting = false;
-
     private static final long WATCHDOG_INTERVAL = 30_000L;
     private static final int WATCHDOG_TIMEOUT_DEFAULT = 45;
     private static final long ENGINE_RETRY_DELAY = 5_000L;
     private static final long ENGINE_RETRY_DELAY_MAX = 60_000L;
-
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (isServiceRunning) {
@@ -50,41 +43,28 @@ public class MengramProxyService extends Service {
         }
         isServiceRunning = true;
         setStatus("запуск");
-
         createNotificationChannel();
         startForeground(NOTIFICATION_ID, buildNotification("Запуск движка..."));
-
-        // Запись в списке прокси Telegram нужна сразу, не дожидаясь старта движка:
-        // иначе пользователь включает обход и не видит добавленного прокси.
         applyLocalProxyEnabled(true);
-
         MengramWssDomains.refreshAsync(this);
         registerNetworkCallback();
         startEngine();
-
         return START_STICKY;
     }
-
-    // ---------------------------------------------------------------------------------------------
-    // Engine lifecycle
-    // ---------------------------------------------------------------------------------------------
 
     private void startEngine() {
         if (engineRunning || isRestarting) return;
         isRestarting = true;
-
         new Thread(() -> {
             try {
                 Log.d(TAG, "Запуск движка...");
                 String rawSecret = getRawSecret();
-
                 long result = TgWsProxy.runEngine(LOCAL_PORT, rawSecret);
                 if (result == 0) {
                     engineRunning = true;
                     failedStarts = 0;
                     setStatus("работает");
                     Log.d(TAG, "Движок готов, секрет: " + TgWsProxy.getSecret());
-
                     AndroidUtilities.runOnUIThread(() -> {
                         try {
                             applyLocalProxyEnabled(true);
@@ -111,7 +91,6 @@ public class MengramProxyService extends Service {
         }, "MengramWssEngine").start();
     }
 
-    /** Коды нативного движка: -2 неверный секрет, -3 порт занят, -4 отказ по конфигу. */
     private static String describeEngineResult(long result) {
         if (result == -2) {
             return "неверный секрет";
@@ -130,8 +109,6 @@ public class MengramProxyService extends Service {
         failedStarts++;
         setStatus("ошибка: " + reason);
         Log.e(TAG, "Движок не запустился: " + reason + " (попытка " + failedStarts + ")");
-        // WSS остаётся единственным каналом: никаких автоматических переключений, просто повторяем
-        // запуск с нарастающей паузой, пока движок не поднимется.
         long delay = Math.min(ENGINE_RETRY_DELAY * Math.max(1, failedStarts), ENGINE_RETRY_DELAY_MAX);
         updateNotification("Повторный запуск...");
         watchdogHandler.postDelayed(this::startEngine, delay);
@@ -156,15 +133,6 @@ public class MengramProxyService extends Service {
         }, "MengramWssRestart").start();
     }
 
-    // ---------------------------------------------------------------------------------------------
-    // Proxy settings
-    // ---------------------------------------------------------------------------------------------
-
-    /**
-     * Прописывает (или убирает) наш туннель в списке прокси Telegram.
-     * Вызывается сразу при включении, не дожидаясь готовности движка: запись должна
-     * появиться в списке прокси даже если нативный движок ещё поднимается.
-     */
     public static void applyLocalProxyEnabled(boolean enabled) {
         try {
             SharedConfig.loadProxyList();
@@ -199,12 +167,10 @@ public class MengramProxyService extends Service {
             SharedConfig.proxyList.add(0, proxy);
             SharedConfig.currentProxy = proxy;
             SharedConfig.saveProxyList();
-
             SharedPreferences.Editor editor = MessagesController.getGlobalMainSettings().edit();
             editor.putBoolean("proxy_enabled", true);
             proxySettings.toSharedPreferences(editor);
             editor.commit();
-
             NotificationCenter.getGlobalInstance()
                     .postNotificationName(NotificationCenter.proxySettingsChanged);
             ConnectionsManager.setProxySettings(true, proxySettings);
@@ -231,16 +197,11 @@ public class MengramProxyService extends Service {
                 .postNotificationName(NotificationCenter.didUpdateConnectionState);
     }
 
-    // ---------------------------------------------------------------------------------------------
-    // Watchdog
-    // ---------------------------------------------------------------------------------------------
-
     private void startWatchdog() {
         if (!isAutoRestartEnabled()) return;
         stopWatchdog();
         lastConnectedTime = System.currentTimeMillis();
         watchdogRestartCount = 0;
-
         watchdogRunnable = new Runnable() {
             @Override
             public void run() {
@@ -254,24 +215,19 @@ public class MengramProxyService extends Service {
                 final int state = ConnectionsManager.getInstance(account).getConnectionState();
                 final boolean connected = state == ConnectionsManager.ConnectionStateConnected
                         || state == ConnectionsManager.ConnectionStateUpdating;
-
-                // Проверка порта блокирующая, поэтому выносим её в отдельный поток.
                 new Thread(() -> {
                     boolean portAlive = isPortOpen("127.0.0.1", TgWsProxy.getActivePort(), 1500);
                     AndroidUtilities.runOnUIThread(() -> handleWatchdogResult(portAlive, state, connected));
                 }, "MengramWssWatchdog").start();
-
                 watchdogHandler.postDelayed(this, WATCHDOG_INTERVAL);
             }
         };
-
         watchdogHandler.postDelayed(watchdogRunnable, WATCHDOG_INTERVAL);
         Log.d(TAG, "Watchdog запущен");
     }
 
     private void handleWatchdogResult(boolean portAlive, int state, boolean connected) {
         if (!isServiceRunning || !isAutoRestartEnabled() || isRestarting) return;
-
         if (!portAlive) {
             Log.e(TAG, "Watchdog: локальный порт " + TgWsProxy.getActivePort() + " закрыт, перезапуск");
             engineRunning = false;
@@ -302,10 +258,6 @@ public class MengramProxyService extends Service {
         }
     }
 
-    // ---------------------------------------------------------------------------------------------
-    // Network changes
-    // ---------------------------------------------------------------------------------------------
-
     private void registerNetworkCallback() {
         try {
             ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
@@ -313,7 +265,6 @@ public class MengramProxyService extends Service {
             networkCallback = new ConnectivityManager.NetworkCallback() {
                 @Override
                 public void onAvailable(Network network) {
-                    // После смены сети (Wi-Fi -> LTE) старый туннель часто мёртв: проверяем порт.
                     new Thread(() -> {
                         boolean alive = isPortOpen("127.0.0.1", TgWsProxy.getActivePort(), 1500);
                         if (!alive) {
@@ -352,14 +303,9 @@ public class MengramProxyService extends Service {
         }
     }
 
-    // ---------------------------------------------------------------------------------------------
-    // Public helpers
-    // ---------------------------------------------------------------------------------------------
-
     public static void startIfNeeded(Context context) {
         if (!isWssEnabled()) return;
         if (isServiceRunning) {
-            // Сервис уже жив, а записи прокси может не быть (например после перезапуска процесса).
             applyLocalProxyEnabled(true);
             return;
         }
@@ -393,7 +339,6 @@ public class MengramProxyService extends Service {
         status = value;
     }
 
-    /** Секрет движка хранится в prefs: он нужен и движку, и записи прокси в списке Telegram. */
     public static String getRawSecret() {
         SharedPreferences prefs = getMengramPrefs();
         String secret = prefs.getString("wss_secret", "");

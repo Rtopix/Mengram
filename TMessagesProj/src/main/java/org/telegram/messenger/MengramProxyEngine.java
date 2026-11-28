@@ -1,5 +1,4 @@
 package org.telegram.messenger;
-
 import android.content.SharedPreferences;
 import android.os.Handler;
 import android.os.Looper;
@@ -17,9 +16,7 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-
 public class MengramProxyEngine implements NotificationCenter.NotificationCenterDelegate {
-
     private static volatile MengramProxyEngine instance;
     private static final String PREF_NAME = "mengram_settings";
     private static final long TURBO_INTERVAL = 10 * 60 * 1000L;
@@ -27,20 +24,17 @@ public class MengramProxyEngine implements NotificationCenter.NotificationCenter
             Math.max(2, Math.min(8, Runtime.getRuntime().availableProcessors())));
     private final Map<String, String> dnsCache = new ConcurrentHashMap<>();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
-
     private List<ProxyInfo> proxyList = new CopyOnWriteArrayList<>();
     private volatile boolean isLoading = false;
     private int currentProxyIndex = 0;
     private ProxyListener listener;
     private Runnable rotationRunnable;
     private Runnable turboRunnable;
-
     private static final String[] PROXY_SOURCES = {
             "https://raw.githubusercontent.com/SoliSpirit/mtproto/master/all_proxies.txt",
             "https://raw.githubusercontent.com/Grim1313/mtproto-for-telegram/master/all_proxies.txt",
             "https://raw.githubusercontent.com/Argh94/Proxy-List/main/MTProto.txt"
     };
-
     public interface ProxyListener {
         void onProgress(int found, int total);
         void onProxyFound(ProxyInfo proxy);
@@ -52,7 +46,6 @@ public class MengramProxyEngine implements NotificationCenter.NotificationCenter
         public int port;
         public String secret;
         public long pingMs = -1;
-
         public ProxyInfo(String server, int port, String secret) {
             this.server = server;
             this.port = port;
@@ -84,14 +77,13 @@ public class MengramProxyEngine implements NotificationCenter.NotificationCenter
             if (state == ConnectionsManager.ConnectionStateConnected || state == ConnectionsManager.ConnectionStateUpdating) {
                 stopRotationTimer();
             } else if (isMTProtoEnabled() && !isLoading && !MengramProxyService.isServiceRunning) {
-                // Пока работает WSS-туннель, не крутим второй прокси-движок: они мешают друг другу.
                 startRotationTimer();
             }
         }
     }
 
     public void refreshProxyList() {
-        if (isLoading || MengramProxyService.isServiceRunning) return;
+        if (isLoading || MengramProxyService.isServiceRunning || !isMTProtoEnabled()) return;
         isLoading = true;
         proxyList.clear();
         executor.execute(() -> {
@@ -105,8 +97,7 @@ public class MengramProxyEngine implements NotificationCenter.NotificationCenter
                 if (!custom.isEmpty()) sourcesToFetch.add(custom);
                 else sourcesToFetch.addAll(Arrays.asList(PROXY_SOURCES));
             }
-            // Источники тянем параллельно: на медленной сети последовательный обход трёх GitHub-ссылок
-            // задерживал вход в аккаунт на десятки секунд.
+
             List<Future<List<ProxyInfo>>> futures = new ArrayList<>();
             for (String source : sourcesToFetch) {
                 futures.add(executor.submit(() -> fetchProxiesFromUrl(source, uniqueStrings)));
@@ -117,6 +108,10 @@ public class MengramProxyEngine implements NotificationCenter.NotificationCenter
                 } catch (Exception e) {
                     FileLog.e(e);
                 }
+            }
+            if (!isLoading || !isMTProtoEnabled()) {
+                isLoading = false;
+                return;
             }
             if (rawList.isEmpty()) {
                 stopLoading("Source list is empty.");
@@ -231,6 +226,9 @@ public class MengramProxyEngine implements NotificationCenter.NotificationCenter
             });
         }
         try { latch.await(20, TimeUnit.SECONDS); } catch (InterruptedException ignored) {}
+        if (!isLoading || !isMTProtoEnabled()) {
+            return;
+        }
         Collections.sort(alive, (a, b) -> Long.compare(a.pingMs, b.pingMs));
         if (!alive.isEmpty()) {
             proxyList.clear();
@@ -243,21 +241,24 @@ public class MengramProxyEngine implements NotificationCenter.NotificationCenter
     }
 
     public void connectToBest() {
-        if (proxyList.isEmpty()) return;
+        if (proxyList.isEmpty() || !isMTProtoEnabled()) return;
         if (currentProxyIndex >= proxyList.size()) currentProxyIndex = 0;
         applyProxy(proxyList.get(currentProxyIndex));
     }
 
     public void switchToNext() {
+        if (!isMTProtoEnabled()) return;
         currentProxyIndex++;
         connectToBest();
     }
 
     private void applyProxy(ProxyInfo proxy) {
         isLoading = false;
+        if (!isMTProtoEnabled()) return;
         executor.execute(() -> {
             String resolvedIp = resolveDoH(proxy.server);
             mainHandler.post(() -> {
+                if (!isMTProtoEnabled()) return;
                 ProxySettings proxySettings = ProxySettings.builder()
                         .setAddress(resolvedIp)
                         .setPort(proxy.port)
@@ -286,6 +287,7 @@ public class MengramProxyEngine implements NotificationCenter.NotificationCenter
 
     public void startRotationTimer() {
         stopRotationTimer();
+        if (!isMTProtoEnabled()) return;
         int cooldown = getRotationCooldown();
         rotationRunnable = () -> {
             int state = ConnectionsManager.getInstance(UserConfig.selectedAccount).getConnectionState();

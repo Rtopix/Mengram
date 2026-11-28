@@ -1,9 +1,7 @@
 package org.telegram.messenger;
-
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.util.Log;
-
 import java.io.BufferedReader;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -15,30 +13,19 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Pattern;
-
-/**
- * Список доменов, через которые движок ходит в Cloudflare.
- * Домены периодически меняются, поэтому список обновляется из публичного источника,
- * а вшитый набор используется как запасной, если сети до источника нет.
- */
 public class MengramWssDomains {
-
     private static final String TAG = "MengramProxy";
     private static final String SOURCE_URL =
             "https://raw.githubusercontent.com/Flowseal/tg-ws-proxy/main/.github/cfproxy-domains.txt";
     private static final String PREFS = "mengram_settings";
-
     private static final String KEY_DOMAINS = "wss_cf_domains";
     private static final String KEY_LAST_UPDATE = "wss_cf_domains_updated";
     private static final String KEY_TLS = "wss_cf_tls";
     private static final String KEY_CUSTOM_DOMAIN = "wss_cf_custom_domain";
     private static final String KEY_WORKER_DOMAIN = "wss_worker_domain";
-
     private static final int MAX_DOMAINS = 30;
     private static final Pattern DOMAIN_PATTERN =
             Pattern.compile("^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$");
-
-    /** Запасной набор: актуален на момент сборки, обновляется из SOURCE_URL. */
     private static final String[] BUNDLED = new String[]{
             "virkgj.com", "vmmzovy.com", "mkuosckvso.com", "zaewayzmplad.com",
             "twdmbzcm.com", "awzwsldi.com", "clngqrflngqin.com", "tjacxbqtj.com",
@@ -46,9 +33,7 @@ public class MengramWssDomains {
             "ulihssf.com", "tmhqsdqmfpmk.com", "xwuwoqbm.com", "orgcnunpj.com",
             "zhkuldz.com", "zypoljnslxa.com", "efabnxaowuzs.com", "zaftuzsftqdq.com"
     };
-
     private static volatile boolean refreshing = false;
-
     private static SharedPreferences prefs() {
         return ApplicationLoader.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
@@ -94,7 +79,6 @@ public class MengramWssDomains {
         return prefs().getLong(KEY_LAST_UPDATE, 0L);
     }
 
-    /** TLS поверх 443; выключено — движок идёт по HTTP/80, где нет SNI для фильтрации. */
     public static boolean isTlsEnabled() {
         return prefs().getBoolean(KEY_TLS, false);
     }

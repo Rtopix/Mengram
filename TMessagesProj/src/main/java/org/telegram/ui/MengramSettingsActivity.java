@@ -1,5 +1,4 @@
 package org.telegram.ui;
-
 import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
@@ -8,10 +7,8 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.EditText;
 import android.widget.FrameLayout;
-
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
-
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.MengramProxyEngine;
 import org.telegram.messenger.MengramProxyService;
@@ -27,16 +24,9 @@ import org.telegram.ui.Cells.TextInfoPrivacyCell;
 import org.telegram.ui.Cells.TextSettingsCell;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.RecyclerListView;
-
-/**
- * Настройки Mengram. Оформление — обычный Telegram: штатные ячейки, серый фон,
- * синие заголовки секций, без карточек и перекрашенных акцентов.
- */
 public class MengramSettingsActivity extends BaseFragment {
-
     private RecyclerListView listView;
     private ListAdapter listAdapter;
-
     private int proxyHeaderRow;
     private int wssProxyRow;
     private int wssStatusRow;
@@ -50,9 +40,7 @@ public class MengramSettingsActivity extends BaseFragment {
     private int fallbackHeaderRow;
     private int autoProxyRow;
     private int autoProxyInfoRow;
-
     private int rowCount;
-
     private final Handler statusHandler = new Handler(Looper.getMainLooper());
     private String lastStatusText = "";
     private final Runnable statusTicker = new Runnable() {
@@ -66,7 +54,6 @@ public class MengramSettingsActivity extends BaseFragment {
             statusHandler.postDelayed(this, 1000);
         }
     };
-
     @Override
     public boolean onFragmentCreate() {
         updateRows();
@@ -120,10 +107,7 @@ public class MengramSettingsActivity extends BaseFragment {
                 if (id == -1) finishFragment();
             }
         });
-
         listView = new RecyclerListView(context);
-        // Штатное оформление списка настроек: серый фон и секции со скруглениями.
-        // Без этого ячейки прозрачные и экран выглядит просто чёрным.
         listView.setSections();
         listView.setSectionsDrawBackground(true);
         listView.setItemAnimator(null);
@@ -139,13 +123,11 @@ public class MengramSettingsActivity extends BaseFragment {
         listView.setClipToPadding(false);
         listView.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundGray));
         fragmentView = listView;
-
         listView.setOnItemClickListener((view, position, x, y) -> {
             if (position == wssProxyRow) {
                 boolean enable = !MengramProxyService.isWssEnabled();
                 MengramProxyService.setWssEnabled(enable);
                 if (enable) {
-                    // Прокси прописываем сразу, движок догонит: иначе в списке прокси пусто.
                     MengramProxyService.applyLocalProxyEnabled(true);
                     MengramProxyService.startIfNeeded(getParentActivity());
                 } else {
@@ -170,11 +152,9 @@ public class MengramSettingsActivity extends BaseFragment {
                 showDomainDialog();
             }
         });
-
         return fragmentView;
     }
 
-    /** Голый EditText рисует чёрный текст без темы — задаём цвета и фон как в диалогах Telegram. */
     private EditText createDialogInput(Context context) {
         EditText input = new EditText(context);
         input.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
@@ -187,7 +167,6 @@ public class MengramSettingsActivity extends BaseFragment {
     private void showTimeoutDialog() {
         AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
         builder.setTitle("Таймаут перезапуска");
-
         final EditText input = createDialogInput(getParentActivity());
         input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
         input.setText(String.valueOf(MengramProxyService.getWatchdogTimeout()));
@@ -197,7 +176,6 @@ public class MengramSettingsActivity extends BaseFragment {
         inputContainer.addView(input, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
         inputContainer.setPadding(pad, 0, pad, 0);
         builder.setView(inputContainer);
-
         builder.setPositiveButton("OK", (dialog, which) -> {
             try {
                 int value = Integer.parseInt(input.getText().toString().trim());
@@ -211,7 +189,6 @@ public class MengramSettingsActivity extends BaseFragment {
         showDialog(builder.create());
     }
 
-    /** Движок читает маршруты только при старте, поэтому после смены настроек его надо перезапустить. */
     private void restartWss() {
         if (!MengramProxyService.isWssEnabled()) {
             return;
@@ -223,7 +200,6 @@ public class MengramSettingsActivity extends BaseFragment {
     private void showDomainDialog() {
         AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
         builder.setTitle("Домен Cloudflare");
-
         final EditText input = createDialogInput(getParentActivity());
         input.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI);
         input.setText(MengramWssDomains.getCustomDomain());
@@ -234,7 +210,6 @@ public class MengramSettingsActivity extends BaseFragment {
         inputContainer.addView(input, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
         inputContainer.setPadding(pad, 0, pad, 0);
         builder.setView(inputContainer);
-
         builder.setPositiveButton("Сохранить", (dialog, which) -> {
             MengramWssDomains.setCustomDomain(input.getText().toString());
             listAdapter.notifyItemChanged(wssDomainRow);
@@ -246,7 +221,6 @@ public class MengramSettingsActivity extends BaseFragment {
 
     private class ListAdapter extends RecyclerListView.SelectionAdapter {
         private final Context mContext;
-
         ListAdapter(Context context) {
             mContext = context;
         }

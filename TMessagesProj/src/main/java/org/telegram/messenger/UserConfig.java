@@ -26,7 +26,7 @@ public class UserConfig extends BaseController {
 
     public static int selectedAccount;
     public final static int MAX_ACCOUNT_DEFAULT_COUNT = 3;
-    public final static int MAX_ACCOUNT_COUNT = 4;
+    public final static int MAX_ACCOUNT_COUNT = 10;
 
     private final Object sync = new Object();
     private volatile boolean configLoaded;
@@ -124,6 +124,16 @@ public class UserConfig extends BaseController {
 
     public static int getMaxAccountCount() {
         return hasPremiumOnAccounts() ? 5 : 3;
+    }
+
+    /** Свободный слот под новый аккаунт или -1, если слотов не осталось. */
+    public static int getFreeAccountSlot() {
+        for (int a = MAX_ACCOUNT_COUNT - 1; a >= 0; a--) {
+            if (!getInstance(a).isClientActivated()) {
+                return a;
+            }
+        }
+        return -1;
     }
 
     public int getNewMessageId() {
