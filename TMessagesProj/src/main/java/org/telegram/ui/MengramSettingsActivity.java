@@ -187,15 +187,8 @@ public class MengramSettingsActivity extends BaseFragment {
                     return;
                 }
                 currentTab = id;
-                // Смена набора строк откладывается на следующий кадр: колбэк таба приходит
-                // посреди анимации индикатора, и notifyDataSetChanged внутри неё роняет список.
-                AndroidUtilities.runOnUIThread(() -> {
-                    if (isFinished || listAdapter == null) {
-                        return;
-                    }
-                    updateRows();
-                    listAdapter.notifyDataSetChanged();
-                });
+                updateRows();
+                listAdapter.notifyDataSetChanged();
             }
 
             @Override
@@ -427,6 +420,9 @@ public class MengramSettingsActivity extends BaseFragment {
                     }
                     break;
                 }
+                case 4:
+                    // ShadowSectionCell рисует только фон между секциями.
+                    break;
                 case 0:
                 default: {
                     TextCheckCell cell = (TextCheckCell) holder.itemView;
